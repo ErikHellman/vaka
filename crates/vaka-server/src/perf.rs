@@ -72,7 +72,13 @@ pub fn span_row(project: &ProjectInfo, s: &SpanItem, received_at: i64) -> Result
         _ => None,
     });
     let start = start.or_else(|| end.map(|e| e - duration.unwrap_or(0.0) as i64)).unwrap_or(received_at);
-    let op = truncate(s.op.as_deref().unwrap_or("default").trim(), 64);
+    let ai = crate::agents::extract(&s.attributes, &s.name);
+    let mut op = truncate(s.op.as_deref().unwrap_or("default").trim(), 64);
+    if op.is_empty() || op == "default" {
+        if let Some(o) = crate::agents::default_op(&ai, s.kind.as_deref().unwrap_or("")) {
+            op = o;
+        }
+    }
     let parent = s.parent_span_id.clone().unwrap_or_default();
     let is_root = parent.is_empty() || s.is_transaction.unwrap_or(s.kind.as_deref() == Some("server"));
     let http = s.http.clone().unwrap_or_default();
@@ -91,7 +97,7 @@ pub fn span_row(project: &ProjectInfo, s: &SpanItem, received_at: i64) -> Result
         name,
         op,
         kind: truncate(s.kind.as_deref().unwrap_or(""), 16),
-        status: status_of(s),
+        status: if ai.is_ai() && s.attributes.get("error.type").is_some_and(|v| !crate::models::value_to_string(v).is_empty()) { "error".into() } else { status_of(s) },
         is_root: is_root as u8,
         start: ch_time(start),
         duration_ms: duration.unwrap_or(0.0).max(0.0),
@@ -103,9 +109,10 @@ pub fn span_row(project: &ProjectInfo, s: &SpanItem, received_at: i64) -> Result
         user_id: s.user_id.clone().unwrap_or_default(),
         http_method: http.method.unwrap_or_default().to_uppercase(),
         http_status: http.status_code.unwrap_or(0),
-        attributes: s.attributes.iter().take(64).map(|(k, v)| (truncate(k, 128), truncate(&crate::models::value_to_string(v), 1024))).collect(),
+        attributes: crate::agents::span_attributes(project, &s.attributes),
         measurements: s.measurements.iter().take(32).filter(|(_, v)| v.is_finite()).map(|(k, v)| (truncate(&k.to_lowercase(), 64), *v)).collect(),
         retention_days: project.retention_days as u16,
+        ai,
     })
 }
 

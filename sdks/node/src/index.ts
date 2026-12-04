@@ -26,6 +26,8 @@ import {
 export type { Frame, Breadcrumb, Level, User, Scope, Item };
 export type { ReqLike } from "./integrations";
 export { parseStack, withScope, currentScope, vakaSpanExporter, vakaLogRecordProcessor, VakaScopeSpanProcessor };
+export { traceAgent, traceTool, traceLlm, recordUsage, readResponse, instrumentOpenAI, instrumentAnthropic, instrumentMcpServer } from './ai';
+export type { AiOptions, AgentOptions, LlmCall, LlmResult, Usage } from './ai';
 
 export type Props = Record<string, string | number | boolean | null | undefined>;
 export type FlagValue = boolean | string;

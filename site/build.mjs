@@ -28,6 +28,7 @@ const nav = [
   ['User feedback', 'feedback'],
   ['Attachments and minidumps', 'attachments'],
   ['OpenTelemetry', 'opentelemetry'],
+  ['AI agents and MCP', 'ai-agents'],
   ['Privacy', 'privacy'],
   ['Ingest protocol', 'ingest'],
   ['SDK: JavaScript', 'sdk-javascript'],
