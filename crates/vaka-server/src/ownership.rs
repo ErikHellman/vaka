@@ -87,19 +87,30 @@ fn strip_comment(s: &str) -> &str {
 
 /// Glob match: `**` matches anything, `*` anything except `/`, `?` one character.
 pub fn glob(pattern: &str, text: &str) -> bool {
-    fn go(p: &[u8], t: &[u8]) -> bool {
-        match p.first() {
-            None => t.is_empty(),
-            Some(b'*') if p.get(1) == Some(&b'*') => {
-                let rest = if p.get(2) == Some(&b'/') { &p[3..] } else { &p[2..] };
-                (0..=t.len()).any(|i| go(rest, &t[i..])) || go(&p[2..], t)
-            }
-            Some(b'*') => (0..=t.len()).take_while(|&i| i == 0 || t[i - 1] != b'/').any(|i| go(&p[1..], &t[i..])),
-            Some(b'?') => !t.is_empty() && t[0] != b'/' && go(&p[1..], &t[1..]),
-            Some(c) => t.first() == Some(c) && go(&p[1..], &t[1..]),
+    // Bottom-up table over (pattern pos, text pos): linear in their product, no recursion, so
+    // long paths from events can't trigger exponential backtracking or overflow the stack.
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let w = t.len() + 1;
+    let mut dp = vec![false; (p.len() + 1) * w];
+    dp[p.len() * w + t.len()] = true;
+    for pi in (0..p.len()).rev() {
+        for ti in (0..=t.len()).rev() {
+            let at = |a: usize, b: usize, dp: &Vec<bool>| a <= p.len() && dp[a * w + b];
+            let more = ti < t.len();
+            let r = match p[pi] {
+                b'*' if p.get(pi + 1) == Some(&b'*') => {
+                    let rest = if p.get(pi + 2) == Some(&b'/') { pi + 3 } else { pi + 2 };
+                    // `**` matches nothing more, or one more character and stays.
+                    at(rest, ti, &dp) || at(pi + 2, ti, &dp) || (more && dp[pi * w + ti + 1])
+                }
+                b'*' => at(pi + 1, ti, &dp) || (more && t[ti] != b'/' && dp[pi * w + ti + 1]),
+                b'?' => more && t[ti] != b'/' && at(pi + 1, ti + 1, &dp),
+                c => more && t[ti] == c && at(pi + 1, ti + 1, &dp),
+            };
+            dp[pi * w + ti] = r;
         }
     }
-    go(pattern.as_bytes(), text.as_bytes())
+    dp[0]
 }
 
 /// A path pattern matches a frame path anchored at the start (`/src/x`) or at any directory boundary.
@@ -574,6 +585,14 @@ mod tests {
         assert!(!glob("src/*.ts", "src/a/b.ts"));
         assert!(glob("**/cart.ts", "src/x/cart.ts"));
         assert!(glob("com.example.cart.*", "com.example.cart.CartViewModel"));
+        assert!(glob("**", ""));
+        assert!(glob("a/**/b", "a/b"));
+        assert!(glob("a/**/b", "a/x/y/b"));
+        let long = "a".repeat(5_000);
+        let start = std::time::Instant::now();
+        assert!(!glob("*a*a*a*a*a*a*b", &long));
+        assert!(!glob("**a**a**a**a**b", &long));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

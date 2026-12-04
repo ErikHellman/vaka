@@ -112,6 +112,7 @@ All settings are environment variables.
 | `VAKA_GEOIP_UPDATE_URL` | `https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz` | Where the update check downloads from; `{month}` becomes `YYYY-MM`. Point it at a mirror if the server can't reach db-ip.com |
 | `VAKA_ATTACHMENT_MAX_MB` | `10` | Largest event attachment ([attachments](attachments.md)) |
 | `VAKA_ATTACHMENT_MB_PER_HOUR` | `500` | Attachment bytes one project may upload per hour (minidumps included) |
+| `VAKA_REPLAY_MB_PER_HOUR` | `1000` | Session replay bytes (compressed) one project may store per hour; over it the SDK gets `429` |
 | `VAKA_MINIDUMP_MAX_MB` | `50` | Largest native crash minidump |
 | `VAKA_S3_BUCKET` | | Store debug files, screenshots and attachments in an S3-compatible bucket (see below) |
 | `VAKA_S3_ENDPOINT` | `https://s3.$REGION.amazonaws.com` | Endpoint for R2, MinIO, Garage, ... |

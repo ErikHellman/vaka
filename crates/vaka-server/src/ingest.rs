@@ -315,7 +315,11 @@ async fn profile_pprof(
     if !crate::ratelimit::INGEST.take_n(&project.id, 1, state.config.ingest_per_project_minute, now) {
         return Err(IngestError(StatusCode::TOO_MANY_REQUESTS, "this project is over its ingest rate limit, retry with backoff".into()));
     }
-    let item = crate::profiling::from_pprof(&body, meta).map_err(|e| IngestError(StatusCode::BAD_REQUEST, e))?;
+    // Gunzip and protobuf decoding are CPU-heavy: keep them off the async workers.
+    let item = tokio::task::spawn_blocking(move || crate::profiling::from_pprof(&body, meta))
+        .await
+        .map_err(|e| IngestError(StatusCode::INTERNAL_SERVER_ERROR, format!("profile decoding failed: {e}")))?
+        .map_err(|e| IngestError(StatusCode::BAD_REQUEST, e))?;
     crate::profiling::enqueue(&project, item).map_err(|e| {
         let code = if e.contains("queue") || e.contains("not running") { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::BAD_REQUEST };
         IngestError(code, e)

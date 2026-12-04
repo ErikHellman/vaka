@@ -147,17 +147,7 @@ fn wild_any(globs: &[String], text: &str) -> bool {
 
 /// Case-insensitive wildcard match: `*` any text, `?` one character.
 fn wild(pattern: &str, text: &str) -> bool {
-    fn go(p: &[char], t: &[char]) -> bool {
-        match p.first() {
-            None => t.is_empty(),
-            Some('*') => (0..=t.len()).any(|i| go(&p[1..], &t[i..])),
-            Some('?') => !t.is_empty() && go(&p[1..], &t[1..]),
-            Some(c) => t.first() == Some(c) && go(&p[1..], &t[1..]),
-        }
-    }
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    go(&p, &t)
+    crate::util::wildcard(pattern, text)
 }
 
 fn str_at<'a>(v: &'a Value, path: &[&str]) -> &'a str {

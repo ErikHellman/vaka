@@ -21,6 +21,8 @@ pub const MAX_FRAMES: usize = 50_000;
 pub const MAX_STACKS: usize = 50_000;
 pub const MAX_SAMPLES: usize = 200_000;
 pub const MAX_DEPTH: usize = 128;
+/// Largest pprof profile after gunzip (a gzip bomb must not decode into gigabytes).
+pub const MAX_PPROF_BYTES: usize = 64 * 1024 * 1024;
 /// Distinct (stack, thread, transaction) rows kept per profile; the lightest are dropped.
 const MAX_ROWS_PER_PROFILE: usize = 5_000;
 
@@ -485,9 +487,12 @@ pub fn from_pprof(body: &[u8], meta: PprofMeta) -> Result<ProfileItem, String> {
         use std::io::Read;
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(body)
-            .take(256 * 1024 * 1024)
+            .take(MAX_PPROF_BYTES as u64 + 1)
             .read_to_end(&mut out)
             .map_err(|e| format!("pprof body is not valid gzip: {e}"))?;
+        if out.len() > MAX_PPROF_BYTES {
+            return Err(format!("pprof profile is larger than {} MB uncompressed; send shorter profiles", MAX_PPROF_BYTES / 1024 / 1024));
+        }
         raw = out;
         &raw[..]
     } else {

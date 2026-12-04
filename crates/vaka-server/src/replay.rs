@@ -25,7 +25,9 @@ const MAX_DECOMPRESSED: usize = 32 * 1024 * 1024;
 /// Most segments per replay (60 minutes at 10 s per segment, plus slack for page hides).
 const MAX_SEGMENTS: u32 = 1000;
 /// Most recording data read back for one replay.
-const MAX_REPLAY_BYTES: usize = 128 * 1024 * 1024;
+const MAX_REPLAY_BYTES: usize = 64 * 1024 * 1024;
+/// Full replays parsed at the same time (each can take several times MAX_REPLAY_BYTES in memory).
+static LOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 /// Segments per minute from one address and project.
 const IP_SEGMENTS_PER_MINUTE: u32 = 60;
 /// Days rows outlive the replay retention, so the maintenance job (which also deletes the
@@ -34,6 +36,18 @@ const TTL_SLACK_DAYS: i64 = 7;
 
 pub static LIMITER: once_cell::sync::Lazy<crate::ratelimit::Limiter> =
     once_cell::sync::Lazy::new(|| crate::ratelimit::Limiter::new(60_000, 200_000));
+
+/// Stored (compressed) replay bytes per project and hour.
+static BYTES: once_cell::sync::Lazy<crate::ratelimit::Limiter> = once_cell::sync::Lazy::new(|| crate::ratelimit::Limiter::new(3_600_000, 100_000));
+
+/// Replay bytes a project may store per hour (`VAKA_REPLAY_MB_PER_HOUR`, default 1000).
+fn hourly_budget() -> u32 {
+    static V: once_cell::sync::Lazy<u32> = once_cell::sync::Lazy::new(|| {
+        let mb = std::env::var("VAKA_REPLAY_MB_PER_HOUR").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|v| *v > 0).unwrap_or(1000);
+        (mb * 1024 * 1024).min(u32::MAX as u64) as u32
+    });
+    *V
+}
 
 pub enum Reject {
     Bad(String),
@@ -257,6 +271,13 @@ pub async fn ingest(state: &AppState, project: &ProjectInfo, ctx: &crate::ingest
     let st = stats(&seg.events);
     let blob = gzip(&serde_json::to_vec(&seg.events).map_err(|e| Reject::Bad(e.to_string()))?);
     let path = segment_path(state, &project.id, &seg.replay_id, seg.segment);
+    // A segment is written once: a retry is acknowledged, and nobody can replace a stored one.
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        return Ok(json!({"ok": true, "replay_id": seg.replay_id, "segment": seg.segment, "duplicate": true}));
+    }
+    if !BYTES.take_n(&project.id, blob.len().min(u32::MAX as usize) as u32, hourly_budget(), now_ms()) {
+        return Err(Reject::RateLimited("this project is over its hourly session replay budget, retry later".into()));
+    }
     if let Some(dir) = std::path::Path::new(&path).parent() {
         tokio::fs::create_dir_all(dir).await.map_err(|e| Reject::Unavailable(e.to_string()))?;
     }
@@ -448,6 +469,7 @@ async fn segment_numbers(state: &AppState, project_id: &str, replay_id: &str) ->
 
 /// All events of a replay, oldest first.
 pub async fn load_events(state: &AppState, project_id: &str, replay_id: &str) -> QResult<Vec<Value>> {
+    let _permit = LOADS.acquire().await.map_err(anyhow::Error::from)?;
     let mut out: Vec<Value> = Vec::new();
     let mut total = 0usize;
     for seg in segment_numbers(state, project_id, replay_id).await? {
