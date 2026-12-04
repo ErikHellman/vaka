@@ -38,6 +38,7 @@ pub const DOCS: &[(&str, &str)] = &[
     doc!("realtime.md"),
     doc!("grafana.md"),
     doc!("opentelemetry.md"),
+    doc!("ai-agents.md"),
     doc!("cli.md"),
     doc!("sdk-javascript.md"),
     doc!("sdk-android.md"),
