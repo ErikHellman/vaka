@@ -739,12 +739,14 @@ EX=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports?wait=30
 [ "$(echo "$EX" | j 'd["status"]')" = "done" ] || fail "export not done: $EX"
 EX_ROWS=$(echo "$EX" | j 'd["rows"]')
 EX_FILE=$(mktemp)
-curl -sf -H "authorization: Bearer $TOKEN" -o "$EX_FILE" "$(echo "$EX" | j 'd["download_url"]')" || fail "export download"
+# download_url is built from VAKA_PUBLIC_URL; keep its path and use this instance's address.
+dl() { echo "$VAKA$(echo "$1" | j 'd["download_url"].split("/api/v1/", 1)[0] and "/api/v1/" + d["download_url"].split("/api/v1/", 1)[1]')"; }
+curl -sf -H "authorization: Bearer $TOKEN" -o "$EX_FILE" "$(dl "$EX")" || fail "export download"
 [ "$(wc -l < "$EX_FILE" | tr -d ' ')" = "$EX_ROWS" ] || fail "export rows: $EX_ROWS vs $(wc -l < "$EX_FILE")"
 [ "$EX_ROWS" -ge 10 ] || fail "export too few rows: $EX"
 head -1 "$EX_FILE" | j 'd["project_id"] != "" and "retention_days" not in d' | grep -qx True || fail "export row shape: $(head -c 300 "$EX_FILE")"
 PQ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports?wait=30" -d '{"dataset":"errors","format":"parquet","since":"3h"}') || fail "parquet export"
-curl -sf -H "authorization: Bearer $TOKEN" "$(echo "$PQ" | j 'd["download_url"]')" | head -c 4 | grep -q PAR1 || fail "parquet magic: $PQ"
+curl -sf -H "authorization: Bearer $TOKEN" "$(dl "$PQ")" | head -c 4 | grep -q PAR1 || fail "parquet magic: $PQ"
 curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports" -d '{"dataset":"logs"}' | grep -q 'dataset must be' || fail "export dataset validation"
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/exports" | j 'len(d["exports"])')" = "2" ] || fail "list exports"
 ME=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"tools/call\",\"params\":{\"name\":\"export_data\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"dataset\":\"sessions\",\"since\":\"3h\"}}}")
