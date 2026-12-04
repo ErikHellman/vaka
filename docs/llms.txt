@@ -51,6 +51,8 @@ Event attachments (log tails, config files the app uploaded with a crash): `get_
 list them; `get_attachment` returns a text file's tail inline. Native crash minidumps (Crashpad,
 Breakpad, Electron) go to `/ingest/v1/minidump` and become fatal error events; upload Breakpad `.sym`
 files or ELF/dSYM/PDB debug files for names.
+Disk use and cleanup of stored files: `storage_usage` → `update_project` (`file_retention`: keep N releases,
+size budgets, dedupe) → `cleanup_storage` (dry run by default). See storage.md.
 Bad grouping: `preview_grouping` → `set_grouping_rules` (fingerprint and in-app stack rules) for
 new events, `merge_issues` for existing ones; `unmerge_issue` undoes a merge.
 Noise and volume: `update_ingest_settings` (inbound filters, sample rates, spike protection);
