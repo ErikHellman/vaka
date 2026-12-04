@@ -86,6 +86,14 @@ See [ai-agents.md](ai-agents.md). All take `since`, `until`, `environment`, `rel
 
 Merged issues have status `merged` and `merged_into`; `status=all` lists leave them out.
 
+## Ingest controls
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/ingest/settings` | Inbound filters, sample rates and spike protection ([filtering](filtering.md)) |
+| `PATCH /projects/{p}/ingest/settings` | `{"filters"?, "sample_rates"?, "spike_protection"?}`; fields given are changed |
+| `GET /projects/{p}/ingest/stats` | Items per type and outcome (accepted, filtered, sampled, spike, rate_limited, invalid): `since`, `until`, `interval` |
+
 ## Performance
 
 See [performance.md](performance.md) for spans and the query parameters.

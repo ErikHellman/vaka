@@ -22,6 +22,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (11, include_str!("../migrations/011_monitors.sql")),
     (12, include_str!("../migrations/012_ai_settings.sql")),
     (16, include_str!("../migrations/016_grouping.sql")),
+    (17, include_str!("../migrations/017_ingest_settings.sql")),
     (20, include_str!("../migrations/020_attachments.sql")),
     (25, include_str!("../migrations/025_replay.sql")),
 ];
