@@ -49,7 +49,9 @@ App starts: send a root span with op `app.start.cold` (process start to first fr
 | `performance/web-vitals` | `web_vitals` | p75 per vital with rating (good / needs-improvement / poor) and shares, overall and by page |
 | `performance/traces` | `list_slow_traces` | Slowest individual traces (`min_ms`) |
 | `traces/{trace_id}` | `get_trace` | The span tree with offsets and self time, plus errors in the trace |
-| `performance/breakdown` | `span_breakdown` | Where a transaction's time goes (child spans by op and name); needs `transaction` |
+| `performance/breakdown` | `span_breakdown` | Where a transaction's time goes (child spans by op and name); needs `transaction`. With CPU profiles, also `hot_functions` |
+| `profiles/hotspots` | `profile_hotspots` | Hot functions and lines from CPU profiles ([profiling.md](profiling.md)) |
+| `profiles/compare` | `compare_profile_hotspots` | Functions whose share of CPU time changed between releases |
 | `performance/compare` | `compare_release_performance` | p95 and Web Vitals regressions from `base` to `target` (`min_count`, default 20; `threshold`, default 0.2) |
 
 Common filters: `since` (default 24h), `until`, `environment`, `release`, `transaction`, `limit`.

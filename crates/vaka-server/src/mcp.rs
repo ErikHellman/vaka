@@ -52,6 +52,9 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "list_slow_traces",
     "slow_endpoints",
     "span_breakdown",
+    "list_profiles",
+    "profile_hotspots",
+    "compare_profile_hotspots",
     "search_logs",
     "list_feedback",
     "get_feedback",
@@ -252,6 +255,20 @@ fn perf_args(a: &Value) -> Result<crate::perf::PerfParams, ToolError> {
         transaction: s(a, "transaction"),
         limit: i(a, "limit"),
         sort: s(a, "sort"),
+    })
+}
+
+fn profile_args(a: &Value) -> Result<crate::profiling::HotspotParams, ToolError> {
+    Ok(crate::profiling::HotspotParams {
+        project: req(a, "project")?,
+        since: s(a, "since"),
+        until: s(a, "until"),
+        transaction: s(a, "transaction"),
+        release: s(a, "release"),
+        environment: s(a, "environment"),
+        service: s(a, "service"),
+        thread: s(a, "thread"),
+        limit: i(a, "limit"),
     })
 }
 
@@ -509,6 +526,9 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "list_slow_traces" => crate::perf::slow_traces(state, p, perf_args(&a)?, f(&a, "min_ms")).await?,
         "get_trace" => crate::perf::get_trace(state, p, &req(&a, "project")?, &req(&a, "trace_id")?).await?,
         "span_breakdown" => crate::perf::span_breakdown(state, p, perf_args(&a)?).await?,
+        "list_profiles" => crate::profiling::list_profiles(state, p, profile_args(&a)?).await?,
+        "profile_hotspots" => crate::profiling::hotspots(state, p, profile_args(&a)?).await?,
+        "compare_profile_hotspots" => crate::profiling::compare(state, p, profile_args(&a)?, &req(&a, "base")?, &req(&a, "target")?, f(&a, "threshold")).await?,
         "compare_release_performance" => {
             crate::perf::compare_releases(state, p, &req(&a, "project")?, &req(&a, "base")?, &req(&a, "target")?, i(&a, "min_count"), f(&a, "threshold")).await?
         }
@@ -1306,6 +1326,43 @@ pub fn tools() -> Vec<Value> {
             "Where a transaction's time goes: its child spans (db, http.client, render, ...) grouped by op and name across the latest 1000 traces, with count per transaction, total, p95 and share of transaction time.",
             perf_props(&[]),
             &["project", "transaction"],
+            true,
+            false,
+        ),
+        tool(
+            "list_profiles",
+            "List profiles",
+            "Recent CPU profiles (from SDK profilers or pprof uploads) with the transactions, traces and releases they cover, plus profiled time per transaction. Use it to check that profiling works and to pick a transaction for profile_hotspots.",
+            perf_props(&[("service", prop("string", "Service name"))]),
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "profile_hotspots",
+            "Profile hotspots",
+            "Where CPU time goes, from sampled profiles: top functions by self time (innermost frame), by in-app self time (time in libraries charged to the app function that called them, with the heaviest callee path) and total (inclusive) time, as shares of profiled time. Filter by `transaction` (e.g. a slow endpoint from slow_endpoints), `release`, `environment`, `service` or `thread`. Answers 'which line of my code makes this endpoint slow'.",
+            perf_props(&[("service", prop("string", "Service name")), ("thread", prop("string", "Thread name (or id)"))]),
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "compare_profile_hotspots",
+            "Compare profile hotspots",
+            "Functions whose share of CPU time grew (regressions) or shrank between two releases, inclusive of their callees, with in-app self shares. Use after compare_release_performance shows a slower transaction, to find the code that changed. Defaults to the last 30 days.",
+            vec![
+                ("project", project()),
+                ("base", prop("string", "Older release")),
+                ("target", prop("string", "Newer release")),
+                ("transaction", prop("string", "Only this transaction")),
+                ("environment", prop("string", "Environment")),
+                ("service", prop("string", "Service name")),
+                ("since", prop("string", "Start (default 30d)")),
+                ("threshold", prop("number", "Minimum change in share of CPU time to report (default 0.02 = 2 points)")),
+                ("limit", prop("integer", "Max functions per list (default 15)")),
+            ],
+            &["project", "base", "target"],
             true,
             false,
         ),

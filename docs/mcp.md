@@ -56,6 +56,9 @@ Read (everything a read token can call):
 | `search_logs` | Search OpenTelemetry logs by text, severity, trace, service and release |
 | `span_breakdown` | Where a transaction's time goes, by child span |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
+| `list_profiles` | Recent CPU profiles and profiled time per transaction ([profiling.md](profiling.md)) |
+| `profile_hotspots` | Where CPU time goes: hot functions by self, in-app and total time for a transaction or release |
+| `compare_profile_hotspots` | Functions whose share of CPU time grew or shrank between two releases |
 | `get_code_mappings` | How stack paths map to repository paths |
 | `list_issue_events` | Recent individual events for an issue |
 | `get_event` | One event in full |

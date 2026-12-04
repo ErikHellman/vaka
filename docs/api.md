@@ -71,6 +71,9 @@ See [performance.md](performance.md) for spans and the query parameters.
 | `GET /projects/{p}/performance/web-vitals` | Web Vitals p75, rating and good/poor shares (`transaction` = page, `by_page`) |
 | `GET /projects/{p}/performance/traces` | Slowest traces (`min_ms`, `op`, `transaction`) |
 | `GET /projects/{p}/performance/breakdown` | Child spans of `transaction` by op and name, with share of time |
+| `GET /projects/{p}/profiles` | Recent profiles and profiled time per transaction ([profiling.md](profiling.md)) |
+| `GET /projects/{p}/profiles/hotspots` | Hot functions (`functions` by self time, `in_app`, total time): `transaction`, `release`, `environment`, `service`, `thread`, `since`, `limit` |
+| `GET /projects/{p}/profiles/compare` | `base`, `target`, `threshold` (default 0.02), `transaction`: functions whose share of CPU time changed |
 | `GET /projects/{p}/performance/compare` | `base`, `target`, `min_count`, `threshold`: regressions, improvements and Web Vitals changes |
 | `GET /projects/{p}/traces/{trace_id}` | Span tree with `offset_ms`, `duration_ms`, `self_time_ms`, and errors in the trace |
 

@@ -24,6 +24,8 @@ pub fn router() -> Router<AppState> {
         .route("/ingest/v1/batch", post(batch))
         .route("/ingest/v1/flags", post(flags))
         .route("/ingest/v1/feedback", post(feedback).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/ingest/v1/profiles", post(profiles).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
+        .route("/ingest/v1/profiles/pprof", post(profile_pprof).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
         .route("/ingest/v1/{kind}", post(single_kind))
         .route("/ingest/v1/monitors/{slug}/check-ins", post(monitor_check_in))
         .route("/ingest/v1/monitors/{slug}/{status}", get(monitor_check_in_short).post(monitor_check_in_short))
@@ -268,6 +270,52 @@ async fn single_kind(
     accept(&state, &project, &ctx, items, Some(ty)).await
 }
 
+/// Profiles: one profile item (or an array). Its own route for the 20 MB body limit.
+async fn profiles(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(q): Query<KeyQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, IngestError> {
+    let project = authenticate(&state, &headers, &q).await?;
+    let items = match parse_body(&body)? {
+        Value::Array(a) => a,
+        other => vec![other],
+    };
+    let ctx = build_ctx(&state, &headers, peer, sdk_from_headers(&headers));
+    accept(&state, &project, &ctx, items, Some("profile")).await
+}
+
+/// A pprof CPU profile (protobuf, gzipped or not) with metadata in the query string.
+async fn profile_pprof(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(q): Query<KeyQuery>,
+    Query(meta): Query<crate::profiling::PprofMeta>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, IngestError> {
+    let project = authenticate(&state, &headers, &q).await?;
+    let ctx = build_ctx(&state, &headers, peer, sdk_from_headers(&headers));
+    let now = now_ms();
+    if let Some(ip) = ctx.ip {
+        let key = format!("{}|{}", project.id, crate::ratelimit::ip_key(ip));
+        if !crate::ratelimit::INGEST.take_n(&key, 1, state.config.ingest_per_ip_minute, now) {
+            return Err(IngestError(StatusCode::TOO_MANY_REQUESTS, "too many items from this address for this project, retry with backoff".into()));
+        }
+    }
+    if !crate::ratelimit::INGEST.take_n(&project.id, 1, state.config.ingest_per_project_minute, now) {
+        return Err(IngestError(StatusCode::TOO_MANY_REQUESTS, "this project is over its ingest rate limit, retry with backoff".into()));
+    }
+    let item = crate::profiling::from_pprof(&body, meta).map_err(|e| IngestError(StatusCode::BAD_REQUEST, e))?;
+    crate::profiling::enqueue(&project, item).map_err(|e| {
+        let code = if e.contains("queue") || e.contains("not running") { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::BAD_REQUEST };
+        IngestError(code, e)
+    })?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"accepted": 1, "rejected": []}))).into_response())
+}
+
 fn sdk_from_headers(headers: &HeaderMap) -> SdkInfo {
     headers
         .get("x-vaka-sdk")
@@ -432,12 +480,19 @@ async fn accept_items(
             }
             continue;
         }
+        if raw.get("type").and_then(|t| t.as_str()) == Some("profile") {
+            match crate::profiling::accept(project, raw) {
+                Ok(()) => accepted += 1,
+                Err(error) => rejected.push(Rejected { index, error }),
+            }
+            continue;
+        }
         let item: Item = match serde_json::from_value(raw) {
             Ok(i) => i,
             Err(e) => {
                 rejected.push(Rejected {
                     index,
-                    error: format!("invalid item: {e} (each item needs \"type\": \"error\" | \"session\" | \"event\" | \"span\" | \"feedback\")"),
+                    error: format!("invalid item: {e} (each item needs \"type\": \"error\" | \"session\" | \"event\" | \"span\" | \"feedback\" | \"profile\")"),
                 });
                 continue;
             }

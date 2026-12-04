@@ -629,6 +629,34 @@ sleep 2
 CTRY=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GEO_SLUG/analytics/breakdown?dimension=country&since=1h")
 [ "$(echo "$CTRY" | j 'sorted(r["value"] for r in d["rows"])')" = "['SE', 'US']" ] || fail "country lookup: $CTRY"
 
+# Profiling (own project): JSON profiles in two releases, a span + error in the same trace, pprof upload
+PRO=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-profiles\",\"platform\":\"node\"}")
+PRO_KEY=$(echo "$PRO" | j 'd["ingest_key"]'); PRO_SLUG=$(echo "$PRO" | j 'd["slug"]')
+PTRACE=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+prof() { curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/profiles" -H "x-vaka-key: $PRO_KEY" -H 'content-type: application/json' -d "$1"; }
+PFRAMES='[{"function":"JSON.parse","filename":"node:internal/json"},{"function":"loadOrders","filename":"/srv/app/orders.js","lineno":42},{"function":"handler","filename":"/srv/app/routes.js","lineno":7},{"function":"slowFormat","filename":"/srv/app/format.js","lineno":3}]'
+[ "$(prof "{\"release\":\"1.0\",\"transaction\":\"GET /api/orders\",\"trace_id\":\"$PTRACE\",\"interval_ms\":10,\"frames\":$PFRAMES,\"stacks\":[[0,1,2],[2]],\"samples\":[{\"stack_id\":0,\"count\":8},{\"stack_id\":1,\"count\":2,\"thread_id\":1}],\"threads\":{\"1\":{\"name\":\"main\"}}}")" = 202 ] || fail "profile ingest"
+[ "$(prof "{\"release\":\"1.1\",\"transaction\":\"GET /api/orders\",\"interval_ms\":10,\"frames\":$PFRAMES,\"stacks\":[[0,1,2],[3,2]],\"samples\":[{\"stack_id\":0,\"count\":5},{\"stack_id\":1,\"count\":5}]}")" = 202 ] || fail "profile ingest 1.1"
+[ "$(prof '{"frames":[],"stacks":[[0]],"samples":[{"stack_id":0}]}')" = 400 ] || fail "bad profile accepted"
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $PRO_KEY" -H 'content-type: application/json' -d "{\"items\":[
+ {\"type\":\"span\",\"trace_id\":\"$PTRACE\",\"span_id\":\"a1\",\"name\":\"GET /api/orders\",\"op\":\"http.server\",\"duration_ms\":120,\"release\":\"1.0\"},
+ {\"type\":\"span\",\"trace_id\":\"$PTRACE\",\"span_id\":\"a2\",\"parent_span_id\":\"a1\",\"name\":\"SELECT orders\",\"op\":\"db\",\"duration_ms\":20,\"release\":\"1.0\"},
+ {\"type\":\"error\",\"release\":\"1.0\",\"trace_id\":\"$PTRACE\",\"exception\":{\"type\":\"TimeoutError\",\"value\":\"orders took too long\"}}]}" >/dev/null || fail "profile spans"
+curl -sf -X POST "$VAKA/ingest/v1/profiles/pprof?transaction=batch&release=1.0&timestamp=$(date +%s)" -H "x-vaka-key: $PRO_KEY" --data-binary @"$(dirname "$0")/fixtures/cpu.pprof" >/dev/null || fail "pprof upload"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/profiles/pprof" -H "x-vaka-key: $PRO_KEY" --data-binary 'nope')" = 400 ] || fail "bad pprof accepted"
+sleep 3
+PP="$VAKA/api/v1/projects/$PRO_SLUG/profiles"
+[ "$(curl -sf "${A[@]}" "$PP?since=1h" | j 'len(d["profiles"])')" = 3 ] || fail "list profiles: $(curl -sf "${A[@]}" "$PP?since=1h")"
+HOT=$(curl -sf "${A[@]}" "$PP/hotspots?since=1h&release=1.0&transaction=GET%20/api/orders")
+[ "$(echo "$HOT" | j '(d["functions"][0]["function"], d["functions"][0]["in_app"], d["functions"][0]["self_share"], d["in_app"][0]["function"], d["in_app"][0]["line"], d["in_app"][0]["spends_time_in"])')" = "('JSON.parse', False, 0.8, 'loadOrders', 42, 'JSON.parse')" ] || fail "profile hotspots: $HOT"
+CMP=$(curl -sf "${A[@]}" "$PP/compare?base=1.0&target=1.1&transaction=GET%20/api/orders")
+[ "$(echo "$CMP" | j '(d["regressions"][0]["function"], d["regressions"][0]["new_in_target"], "loadOrders" in [i["function"] for i in d["improvements"]])')" = "('slowFormat', True, True)" ] || fail "compare profiles: $CMP"
+curl -sf "${A[@]}" "$PP/hotspots?since=1h&transaction=nightly-report" | j 'd["in_app"][0]["function"]' | grep -qx main.burn || fail "pprof hotspots: $(curl -sf "${A[@]}" "$PP/hotspots?since=1h&transaction=nightly-report")"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PRO_SLUG/performance/breakdown?since=1h&transaction=GET%20/api/orders" | j 'd["hot_functions"]["functions"][0]["function"]' | grep -qx loadOrders || fail "span breakdown hot functions"
+PISSUE=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PRO_SLUG/issues?since=1h" | j 'd["issues"][0]["short_id"]')
+curl -sf "${A[@]}" "$VAKA/api/v1/issues/$PISSUE/fix-context" | j 'd["profile_hotspots"]["transaction"]' | grep -qx 'GET /api/orders' || fail "fix context hot functions"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"profile_hotspots\",\"arguments\":{\"project\":\"$PRO_SLUG\",\"transaction\":\"GET /api/orders\",\"release\":\"1.1\"}}}" | grep -q slowFormat || fail "mcp profile_hotspots"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"

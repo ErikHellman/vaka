@@ -52,7 +52,9 @@ Source links need either `set-commits` (repository) or `set_code_mappings`; owne
 
 "Is it slow?", "which endpoint is slowest?", "did the release make it slower?": `performance_summary`,
 `slow_endpoints`, `web_vitals`, `app_startup`, then `span_breakdown` or `list_slow_traces` +
-`get_trace` for where the time goes, and `compare_release_performance` between releases.
+`get_trace` for where the time goes, and `compare_release_performance` between releases. When the
+app sends CPU profiles, `profile_hotspots` (with `transaction`) names the function and line that use
+the time, and `compare_profile_hotspots` the code that got more expensive between releases.
 
 For trends over time (when did it start, did the fix work, latency per hour) use `errors_timeseries`
 (`group_by=issue` or `release`), `performance_timeseries` and `sessions_timeseries` (crash-free rate per
@@ -88,6 +90,7 @@ filter to any analytics tool, or `breakdown: "cohort:<name>"` to a funnel.
 - [Grafana: the Vaka data source plugin (query types, alerting, live), Infinity datasource, ClickHouse datasource]({{ENDPOINT}}/docs/grafana.md)
 - [Monitoring: heartbeat (cron), HTTP uptime and TLS expiry monitors, check-ins, incidents]({{ENDPOINT}}/docs/monitoring.md)
 - [Performance tracing: spans, Web Vitals, app start]({{ENDPOINT}}/docs/performance.md)
+- [Profiling: CPU profiles, hot functions, pprof upload]({{ENDPOINT}}/docs/profiling.md)
 - [Feature flags and experiments]({{ENDPOINT}}/docs/flags.md)
 - [Anomaly detection and scheduled digests]({{ENDPOINT}}/docs/anomalies.md)
 - [OpenTelemetry: OTLP traces and logs from any backend]({{ENDPOINT}}/docs/opentelemetry.md)

@@ -413,7 +413,12 @@ pub async fn fix_context(state: &AppState, p: &Principal, id: &str) -> QResult<V
     if !open_prs.is_empty() {
         next.insert(0, format!("A pull request is already linked ({}); check it before starting new work.", open_prs[0]["url"].as_str().unwrap_or("")));
     }
-    Ok(json!({
+    let project_id = issue["project_id"].as_str().unwrap_or("");
+    let hot = crate::profiling::hot_functions_for_issue(state, project_id, issue["id"].as_str().unwrap_or(""), ev).await;
+    if hot.is_some() {
+        next.push("`profile_hotspots` lists where CPU time goes in this issue's transaction (last 7 days); check it if the issue is about slowness or timeouts.".into());
+    }
+    let mut out = json!({
         "issue": {
             "id": issue["id"], "short_id": short, "title": title, "culprit": issue["culprit"], "level": issue["level"], "status": issue["status"],
             "platform": issue["platform"], "first_seen": issue["first_seen"], "last_seen": issue["last_seen"], "times_seen": issue["times_seen"],
@@ -437,7 +442,11 @@ pub async fn fix_context(state: &AppState, p: &Principal, id: &str) -> QResult<V
             "pr_title": format!("Fix {short}: {}", truncate(title, 80)),
         },
         "next_steps": next,
-    }))
+    });
+    if let Some(h) = hot {
+        out["profile_hotspots"] = h;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

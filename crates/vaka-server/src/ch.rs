@@ -305,6 +305,33 @@ CREATE TABLE IF NOT EXISTS monitor_checks (
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, monitor_id, timestamp)
 TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+CREATE TABLE IF NOT EXISTS profile_samples (
+    project_id LowCardinality(String),
+    profile_id String,
+    timestamp DateTime64(3, 'UTC'),
+    transaction String,
+    trace_id String,
+    span_id String,
+    release String,
+    environment LowCardinality(String),
+    platform LowCardinality(String),
+    service LowCardinality(String),
+    thread String,
+    stack_hash String,
+    functions Array(String),
+    modules Array(String),
+    files Array(String),
+    lines Array(UInt32),
+    in_app Array(UInt8),
+    samples UInt32,
+    weight_ms Float64,
+    retention_days UInt16,
+    INDEX trace_idx trace_id TYPE bloom_filter GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, transaction, timestamp)
+TTL toDateTime(timestamp) + toIntervalDay(retention_days);
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and
