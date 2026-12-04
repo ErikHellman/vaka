@@ -545,10 +545,10 @@ pub async fn record(state: &AppState, findings: Vec<Finding>) -> anyhow::Result<
         let tx = if latest.transaction.is_empty() { "(unknown transaction)".to_string() } else { latest.transaction.clone() };
         let title = title(detector, &latest.offender);
         let (issue_id, change) = crate::processor::upsert_issue(state, &project, &fp, &title, &tx, "warning", &project.platform, &latest.release, latest.ts).await?;
-        // The hourly new-issue cap can route this into the shared overflow issue: only a real
-        // performance issue gets the kind.
+        // The hourly new-issue cap can route this into the shared overflow issue: skip it then.
+        // (A fingerprint merged into another issue lands on that issue, which is fine.)
         let row = sqlx::query("SELECT fingerprint, short_id FROM issues WHERE id = $1").bind(&issue_id).fetch_one(&state.db).await?;
-        if row.s("fingerprint") != fp {
+        if row.s("fingerprint") == "vaka:new-issue-overflow" {
             continue;
         }
         if change == IssueChange::New {
