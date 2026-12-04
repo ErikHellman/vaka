@@ -457,6 +457,19 @@ pub async fn event_catalog(state: &AppState, p: &Principal, a: AnalyticsParams, 
             &params.refs(),
         )
         .await?;
+    // Tracking plan metadata: description, owner and status; hidden events are left out.
+    let plan = crate::tracking_plan::load(state, &project.id).await?;
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|mut r| {
+            let Some(e) = r["name"].as_str().and_then(|n| plan.get(n)) else { return Some(r) };
+            if e.status.as_deref() == Some("hidden") {
+                return None;
+            }
+            r["plan"] = json!({"description": e.description, "owner": e.owner, "status": e.status});
+            Some(r)
+        })
+        .collect();
     Ok(json!({
         "project": project.slug,
         "window": {"since": iso_time(w.since), "until": iso_time(w.until)},

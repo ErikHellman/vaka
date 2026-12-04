@@ -1,6 +1,7 @@
 #![recursion_limit = "512"]
 mod admin;
 mod alerts;
+mod annotations;
 mod anomalies;
 mod api;
 mod auth;
@@ -45,6 +46,7 @@ mod state;
 mod symbolicate;
 mod timeline;
 mod timeseries;
+mod tracking_plan;
 mod util;
 
 use axum::http::{HeaderValue, Method};

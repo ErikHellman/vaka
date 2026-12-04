@@ -86,6 +86,9 @@ Read (everything a read token can call):
 | `list_cohorts` / `get_cohort` | Saved cohorts with sizes; one cohort's definition and sample members |
 | `analytics_stickiness` | DAU/WAU/MAU, DAU/MAU and days active per week |
 | `analytics_lifecycle` | New, returning, resurrecting and dormant people per day or week |
+| `list_annotations` | Notes pinned to times (deploys, campaigns, outages) and release first-seen times; timeseries and anomaly tools include them in their window |
+| `get_tracking_plan` | Planned events with description, owner, status, expected properties and 7-day volume |
+| `tracking_plan_violations` | Unexpected events, missing expected events, deprecated events still sent, unexpected or missing properties and type mismatches ([governance](governance.md)) |
 | `get_user_timeline` | One user's events, crashes and sessions, newest first |
 | `get_release_commits` | Commits recorded for a release, with changed files |
 | `get_ownership_rules` | The project's code ownership rules, parsed |
@@ -102,6 +105,8 @@ Write:
 | `create_flag` / `update_flag` / `delete_flag` | Create, roll out, kill or retarget a feature flag |
 | `create_experiment` | Save a flag + goal experiment |
 | `create_cohort` / `delete_cohort` | Save or remove a behavioral cohort (usable as `{"cohort": name}` in any analytics filter) |
+| `create_annotation` / `delete_annotation` | Pin a note to a time or span, with tags |
+| `set_tracking_plan` | Upsert, remove or replace planned events and their properties |
 | `resolve_issue` | Resolve, optionally `resolved_in_release`; a new event reopens it as a regression |
 | `ignore_issue` | Ignore forever or for a duration (`ignore_for`: `24h`, `7d`) |
 | `reopen_issue` | Set back to open |

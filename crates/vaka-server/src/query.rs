@@ -843,6 +843,7 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
             .map(|(key, _, rows)| json!({"key": key, "series": if opts.fill { ts::fill(rows, &b, w.since, w.until, &empty) } else { rows }}))
             .collect();
     }
+    out["annotations"] = crate::annotations::in_range(state, &project.id, w.since, w.until).await;
     Ok(out)
 }
 

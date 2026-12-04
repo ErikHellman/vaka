@@ -113,6 +113,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/users", get(list_users))
         .route("/api/v1/users/invite", post(invite_user))
         .route("/api/v1/users/{id}", patch(update_user).delete(delete_user))
+        .merge(crate::annotations::router())
+        .merge(crate::tracking_plan::router())
         .route("/api/v1/openapi.json", get(|| async { Json(crate::openapi::spec()) }))
 }
 

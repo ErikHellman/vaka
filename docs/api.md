@@ -284,6 +284,21 @@ collapse consecutive repeats; `(end)` marks where the visit ended.
 Anonymous web visitors get a new visitor id every day, so web retention beyond the first day only
 says something about identified users (`identity=user`).
 
+## Annotations and tracking plan
+
+See [governance](governance.md).
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/annotations` | Manual and release annotations in a window: `since` (default 30d), `until`, `tag`, `releases`, `limit` |
+| `POST /projects/{p}/annotations` | `{text, time?, end?, tags?}` (write scope) |
+| `DELETE /projects/{p}/annotations/{id}` | Delete a manual annotation |
+| `GET /projects/{p}/tracking-plan` | The plan with 7-day volume per event (`volume=false` skips it) |
+| `PUT /projects/{p}/tracking-plan` | `{events: [{event, description?, owner?, status?, properties?}], remove?: [event], replace?: bool}` (write scope) |
+| `GET /projects/{p}/tracking-plan/violations` | Plan vs. arrivals since `since` (default 7d) |
+
+Timeseries responses and `/anomalies` include `annotations` for their window.
+
 ## Debug files
 
 | Method & path | Description |

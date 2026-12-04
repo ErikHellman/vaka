@@ -629,6 +629,49 @@ sleep 2
 CTRY=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GEO_SLUG/analytics/breakdown?dimension=country&since=1h")
 [ "$(echo "$CTRY" | j 'sorted(r["value"] for r in d["rows"])')" = "['SE', 'US']" ] || fail "country lookup: $CTRY"
 
+# Data governance: tracking plan (violations, hidden events) and annotations (manual + release).
+GOV=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d '{"name":"smoke-governance","platform":"javascript"}')
+GOV_KEY=$(echo "$GOV" | j 'd["ingest_key"]'); GOV_SLUG=$(echo "$GOV" | j 'd["slug"]')
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d '{"items":[
+ {"type":"event","name":"signup","props":{"plan":"pro","trial_days":"14"}},
+ {"type":"event","name":"signup","props":{"plan":"free","trial_days":"soon","ref":"x"}},
+ {"type":"event","name":"signup","props":{"trial_days":7}},
+ {"type":"event","name":"legacy_click"},
+ {"type":"event","name":"debug_ping"},
+ {"type":"event","name":"surprise"},
+ {"type":"event","name":"pageview","url":"https://gov.example.com/"},
+ {"type":"error","release":"9.0.0","message":"gov boom"}]}' >/dev/null || fail "governance ingest"
+sleep 2
+curl -sf "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan" -d '{"events":[
+ {"event":"signup","owner":"growth","description":"Account created","properties":{"plan":{"type":"string","required":true},"trial_days":{"type":"number"}}},
+ {"event":"legacy_click","status":"deprecated"},{"event":"debug_ping","status":"hidden"},{"event":"checkout"},{"event":"gone"}]}' | j 'd["events_in_plan"]' | grep -qx 5 || fail "set tracking plan"
+curl -sf "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan" -d '{"remove":["gone"]}' | j 'd["removed"]' | grep -qx 1 || fail "tracking plan remove"
+curl -s "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan" -d '{"events":[{"event":"x","status":"maybe"}]}' | grep -q 'status of' || fail "tracking plan validation"
+TP=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan")
+[ "$(echo "$TP" | j '{e["event"]: e["events_7d"] for e in d["events"]}')" = "{'checkout': 0, 'debug_ping': 1, 'legacy_click': 1, 'signup': 3}" ] || fail "tracking plan volume: $TP"
+V=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan/violations?since=1h")
+[ "$(echo "$V" | j '[e["event"] for e in d["unexpected_events"]]')" = "['surprise']" ] || fail "unexpected events: $V"
+[ "$(echo "$V" | j '[e["event"] for e in d["missing_expected_events"]]')" = "['checkout']" ] || fail "missing events: $V"
+[ "$(echo "$V" | j '[e["event"] for e in d["deprecated_events_still_sent"]]')" = "['legacy_click']" ] || fail "deprecated events: $V"
+[ "$(echo "$V" | j 'sorted((i["kind"], i["property"], i["events"]) for i in d["property_issues"][0]["issues"])')" = "[('missing_required_property', 'plan', 1), ('type_mismatch', 'trial_days', 1), ('unexpected_property', 'ref', 1)]" ] || fail "property issues: $V"
+EN=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/events?since=1h")
+[ "$(echo "$EN" | j 'sorted(e["name"] for e in d["events"])')" = "['legacy_click', 'pageview', 'signup', 'surprise']" ] || fail "hidden event listed: $EN"
+[ "$(echo "$EN" | j '[e["plan"]["owner"] for e in d["events"] if e["name"] == "signup"][0]')" = "growth" ] || fail "event catalog plan: $EN"
+AN=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/annotations" -d '{"text":"Pricing page redesign","time":"30m","tags":["Deploy","web"]}') || fail "create annotation"
+AN_ID=$(echo "$AN" | j 'd["id"]')
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/annotations" -d '{"text":"x","time":"1h","end":"2h"}' | grep -q 'end must not' || fail "annotation validation"
+AL=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/annotations?since=2h")
+[ "$(echo "$AL" | j 'sorted((a["source"], a["text"]) for a in d["annotations"])')" = "[('manual', 'Pricing page redesign'), ('release', 'Release 9.0.0 first seen')]" ] || fail "list annotations: $AL"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/annotations?since=2h&tag=deploy" | j 'len(d["annotations"])')" = "1" ] || fail "annotation tag filter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/timeseries?since=2h" | j 'len(d["annotations"])')" = "2" ] || fail "timeseries annotations"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/anomalies?window=1h" | j 'd["annotations"][0]["text"]' | grep -q 'Pricing' || fail "anomaly annotations"
+MV=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"tracking_plan_violations\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"since\":\"1h\"}}}")
+[ "$(echo "$MV" | j 'd["result"]["structuredContent"]["missing_expected_events"][0]["event"]')" = "checkout" ] || fail "mcp tracking_plan_violations: $MV"
+MA=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"tools/call\",\"params\":{\"name\":\"create_annotation\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"text\":\"Campaign\",\"tags\":[\"marketing\"]}}}")
+[ "$(echo "$MA" | j 'd["result"]["structuredContent"]["tags"]')" = "['marketing']" ] || fail "mcp create_annotation: $MA"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/annotations/$AN_ID" >/dev/null || fail "delete annotation"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/annotations/$AN_ID")" = 404 ] || fail "delete annotation twice"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"

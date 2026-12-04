@@ -625,6 +625,7 @@ pub async fn detect_for(state: &AppState, proj: &ProjectInfo, now: i64, w: i64) 
         "baseline": baseline_desc,
         "recent_release": cx.release.as_ref().map(|(v, t)| json!({"version": v, "created_at": iso_time(*t)})),
         "anomalies": out,
+        "annotations": crate::annotations::in_range(state, &cx.proj.id, now - w, now).await,
         "method": "Each metric is compared with the same window 1 to 4 weeks earlier (so weekly seasonality cancels out), using a robust z-score: (current - median) / max(1.4826 x MAD, noise floor). Reported when |z| >= 3 and the change is large enough to matter (25% for counts and latency).",
     }))
 }
