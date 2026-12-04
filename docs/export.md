@@ -64,6 +64,35 @@ addresses unless `VAKA_ALLOW_PRIVATE_ALERT_TARGETS=true`.
 
 MCP: `create_export_schedule`, `list_export_schedules`, `run_export_schedule`, `delete_export_schedule`.
 
+## Cohort sync
+
+A cohort sync sends changes in a saved [cohort](api.md#cohorts)'s membership to a webhook, hourly or
+daily, so a CRM, email tool or ad audience can follow "power users" or "churn risk" as people
+join and leave. Each run evaluates the cohort, compares it with what was delivered last time, and
+POSTs batches of up to 1000:
+
+```json
+{"type": "cohort_sync", "project": "web", "cohort": "power-users", "sync_id": "...", "synced_at": "2026-12-04T10:00:00.000Z",
+ "batch": 1, "batches": 1, "size": 1532, "added": ["u_812", "u_907"], "removed": ["u_14"]}
+```
+
+The first run sends every member as `added`. Ids are user ids for identified people and hashed
+visitor ids otherwise (see the cohort's `identity`; `user` sends identified people only). Requests
+carry `X-Vaka-Event: cohort_sync` and `X-Vaka-Signature: sha256=<hex hmac-sha256 of the body>`
+with the secret returned once at creation. A run counts only when every batch got a 2xx answer;
+otherwise it is retried in 5 minutes and nothing is marked delivered, so receivers should treat
+`added` and `removed` as idempotent. Cohorts above 100,000 members are not synced.
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/cohort-syncs` | Syncs with `members_delivered`, `last_status`, `last_error`, `next_run_at` |
+| `POST /projects/{p}/cohort-syncs` | `{cohort, url, frequency?: hourly\|daily}`; returns `secret` once |
+| `POST /projects/{p}/cohort-syncs/{id}/run` | Sync now; returns `added` and `removed` counts |
+| `DELETE /projects/{p}/cohort-syncs/{id}` | Delete |
+
+MCP: `create_cohort_sync`, `list_cohort_syncs`, `run_cohort_sync`, `delete_cohort_sync`.
+`delete_user_data` also removes the user id from what syncs remember as delivered.
+
 ## Privacy
 
 Exported files are copies. `delete_user_data` deletes a user's rows in Vaka, not in files that were

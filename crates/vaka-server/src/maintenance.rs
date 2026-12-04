@@ -92,6 +92,8 @@ pub async fn erase_user(state: &AppState, project_id: &str, user_id: &str, actor
     }
     // Feedback is matched by user id, and by contact email when the id is an email address.
     let feedback = crate::feedback::erase_user(state, project_id, user_id).await?;
+    // Cohort syncs remember which user ids they delivered.
+    crate::cohort_sync::erase_user(state, project_id, user_id).await?;
     crate::auth::audit(state, actor, "erase_user", project_id, &format!("user_id={user_id} errors={} events={} sessions={} feedback={feedback}", counts[0], counts[1], counts[2])).await;
     Ok(ErasureResult {
         project_id: project_id.into(),

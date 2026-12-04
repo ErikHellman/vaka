@@ -696,6 +696,14 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "list_export_schedules" => crate::exports::list_schedules(state, p, &req(&a, "project")?).await?,
         "delete_export_schedule" => crate::exports::delete_schedule(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
         "run_export_schedule" => crate::exports::run_schedule(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
+        // Cohort sync.
+        "create_cohort_sync" => {
+            let c = crate::cohort_sync::SyncIn { cohort: req(&a, "cohort")?, url: req(&a, "url")?, frequency: s(&a, "frequency") };
+            crate::cohort_sync::create(state, p, &req(&a, "project")?, c).await?
+        }
+        "list_cohort_syncs" => crate::cohort_sync::list(state, p, &req(&a, "project")?).await?,
+        "run_cohort_sync" => crate::cohort_sync::run_now(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
+        "delete_cohort_sync" => crate::cohort_sync::delete(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
         _ => return Err(ToolError::Unknown),
     })
 }
@@ -1798,5 +1806,22 @@ and up to 3 sample quotes (negative first). Use by=release or by=flag to see whe
         tool("list_export_schedules", "List export schedules", "Export schedules with destination (no secrets), how far they have exported, and the last error.", vec![("project", project())], &["project"], true, false),
         tool("run_export_schedule", "Run export schedule", "Write every completed period that is due now, instead of waiting for the next minute's pass. Needs a write token.", vec![("project", project()), ("name", prop("string", "Schedule name"))], &["project", "name"], false, false),
         tool("delete_export_schedule", "Delete export schedule", "Stop and delete an export schedule (files already written stay). Needs a write token.", vec![("project", project()), ("name", prop("string", "Schedule name"))], &["project", "name"], false, true),
+        tool(
+            "create_cohort_sync",
+            "Create cohort sync",
+            "Deliver a saved cohort's membership changes to a webhook hourly or daily: who joined (`added`) and who left (`removed`), in signed batches of up to 1000. The first run sends every member. Returns a signing secret once. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("cohort", prop("string", "Saved cohort name or id")),
+                ("url", prop("string", "Webhook URL (public https endpoint)")),
+                ("frequency", prop("string", "hourly (default) or daily")),
+            ],
+            &["project", "cohort", "url"],
+            false,
+            false,
+        ),
+        tool("list_cohort_syncs", "List cohort syncs", "Cohort syncs with webhook, schedule, members delivered and the last result.", vec![("project", project())], &["project"], true, false),
+        tool("run_cohort_sync", "Run cohort sync", "Sync now and report how many people were added and removed. Needs a write token.", vec![("project", project()), ("id", prop("string", "Sync id"))], &["project", "id"], false, false),
+        tool("delete_cohort_sync", "Delete cohort sync", "Stop and delete a cohort sync. Needs a write token.", vec![("project", project()), ("id", prop("string", "Sync id"))], &["project", "id"], false, true),
     ]
 }

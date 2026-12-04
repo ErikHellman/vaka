@@ -727,6 +727,25 @@ else
 fi
 curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"x","destination":{"kind":"s3","bucket":"b","endpoint":"http://169.254.169.254","access_key_id":"a","secret_access_key":"s"}}' | grep -q "can't write\|not a public" || fail "export destination validation"
 
+# Cohort sync: membership changes go to a webhook, signed; only changes after the first run.
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohorts" -d '{"name":"lk-buyers","identity":"user","criteria":[{"event":"lk_buy"}]}' >/dev/null || fail "sync cohort"
+CS=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs" -d "{\"cohort\":\"lk-buyers\",\"url\":\"http://127.0.0.1:$HOOK_PORT/cohort\"}") || fail "create cohort sync"
+CS_ID=$(echo "$CS" | j 'd["id"]'); [ "$(echo "$CS" | j 'len(d["secret"])')" -ge 20 ] || fail "cohort sync secret: $CS"
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"], d["last_status"])')" = "(4, 0, 'ok')" ] || fail "first cohort sync"
+grep '^/cohort cohort_sync ' "$HOOKS" | tail -1 | cut -d' ' -f3- | j 'sorted(d["added"])' | grep -qx "\['l-1', 'l-2', 'l-3', 'l-4'\]" || fail "cohort sync payload: $(grep '^/cohort' "$HOOKS")"
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d '{"items":[{"type":"event","name":"lk_buy","anon_id":"l5","user_id":"l-5"}]}' >/dev/null || fail "sync ingest"
+sleep 2
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"], d["members_delivered"])')" = "(1, 0, 5)" ] || fail "second cohort sync"
+grep '^/cohort cohort_sync ' "$HOOKS" | tail -1 | cut -d' ' -f3- | j 'd["added"]' | grep -qx "\['l-5'\]" || fail "cohort sync delta"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs" -d '{"cohort":"nope","url":"https://example.com/x"}' | grep -q 'unknown cohort' || fail "cohort sync validation"
+CF2=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs" -d "{\"cohort\":\"lk-buyers\",\"url\":\"http://127.0.0.1:$HOOK_PORT/fail\",\"frequency\":\"daily\"}" | j 'd["id"]')
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2/run" | j '(d["last_status"], d["members_delivered"])')" = "('failed', 0)" ] || fail "failing cohort sync"
+MS=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"tools/call\",\"params\":{\"name\":\"list_cohort_syncs\",\"arguments\":{\"project\":\"$GOV_SLUG\"}}}")
+[ "$(echo "$MS" | j 'len(d["result"]["structuredContent"]["syncs"])')" = "2" ] || fail "mcp list_cohort_syncs: $MS"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2" >/dev/null || fail "delete cohort sync"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/users/l-5" >/dev/null || fail "gdpr cohort sync"
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"])')" = "(0, 0)" ] || fail "cohort sync after erasure"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"

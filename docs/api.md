@@ -319,6 +319,10 @@ See [export](export.md). Write scope.
 | `POST /projects/{p}/export-schedules` | `{name, datasets?, format?, frequency?: hourly\|daily, start?, destination: {kind: server} \| {kind: s3, bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}}` |
 | `POST /projects/{p}/export-schedules/{name}/run` | Write every due period now |
 | `DELETE /projects/{p}/export-schedules/{name}` | Delete a schedule |
+| `GET /projects/{p}/cohort-syncs` | Cohort syncs (membership changes to a webhook) |
+| `POST /projects/{p}/cohort-syncs` | `{cohort, url, frequency?: hourly\|daily}`; returns the signing `secret` once |
+| `POST /projects/{p}/cohort-syncs/{id}/run` | Sync now |
+| `DELETE /projects/{p}/cohort-syncs/{id}` | Delete |
 
 ## Debug files
 

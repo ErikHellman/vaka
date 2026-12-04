@@ -131,6 +131,7 @@ Write:
 | `update_feedback` | Set a feedback item's status, assignee, sentiment, topics or linked issue |
 | `export_data` / `get_export` / `list_exports` | Export raw events, errors, sessions or spans as NDJSON or Parquet with a download link ([export](export.md)) |
 | `create_export_schedule` / `list_export_schedules` / `run_export_schedule` / `delete_export_schedule` | Hourly or daily raw exports to S3-compatible storage |
+| `create_cohort_sync` / `list_cohort_syncs` / `run_cohort_sync` / `delete_cohort_sync` | Send cohort joins and leaves to a webhook hourly or daily |
 | `delete_user_data` | Delete all data for a user id in a project, including feedback (cannot be undone) |
 
 Read-only monitoring tools: `list_monitors` (state and uptime), `get_monitor` (recent checks and

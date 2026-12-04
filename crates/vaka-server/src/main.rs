@@ -6,6 +6,7 @@ mod anomalies;
 mod api;
 mod auth;
 mod ch;
+mod cohort_sync;
 mod cohorts;
 mod config;
 mod cron;
@@ -144,6 +145,7 @@ async fn main() -> anyhow::Result<()> {
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
     exports::spawn_worker(state.clone());
+    cohort_sync::spawn_worker(state.clone());
 
     let ingest_cors = CorsLayer::new()
         .allow_origin(Any)

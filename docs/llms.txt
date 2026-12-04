@@ -80,7 +80,8 @@ tracking plan with `tracking_plan_violations` (`get_tracking_plan`, `set_trackin
 ids by what they mean (plan id -> tier), upload a CSV with `set_lookup_table` and use the dimension
 `lookup:<table>.<column>` in breakdowns, group_by, funnels and filters. For raw rows (a
 warehouse, a notebook), `export_data` returns an NDJSON or Parquet download link;
-`create_export_schedule` writes hourly or daily files to S3.
+`create_export_schedule` writes hourly or daily files to S3. `create_cohort_sync` sends cohort
+joins and leaves to a webhook (CRM, email tool) hourly or daily.
 
 ## Docs
 
