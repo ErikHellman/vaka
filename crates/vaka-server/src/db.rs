@@ -20,6 +20,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (9, include_str!("../migrations/009_digest_schedule.sql")),
     (10, include_str!("../migrations/010_feedback.sql")),
     (11, include_str!("../migrations/011_monitors.sql")),
+    (16, include_str!("../migrations/016_grouping.sql")),
+    (20, include_str!("../migrations/020_attachments.sql")),
 ];
 
 pub async fn connect(url: &str) -> anyhow::Result<Pool> {
@@ -30,7 +32,7 @@ pub async fn connect(url: &str) -> anyhow::Result<Pool> {
 
 /// Newest schema version this build knows about.
 pub fn latest_version() -> i64 {
-    MIGRATIONS.last().map(|m| m.0).unwrap_or(0)
+    MIGRATIONS.iter().map(|m| m.0).max().unwrap_or(0)
 }
 
 /// Open a pool without running migrations.

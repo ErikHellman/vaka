@@ -52,10 +52,15 @@ is optional, visible only to write tokens and admins, and never included in aler
 LLM requests. Screenshots mask password fields and elements marked `data-vaka-mask`. See
 [feedback](feedback.md#privacy).
 
+## Event attachments
+
+Text attachments (logs, config) are scrubbed like error messages when scrubbing is on; binary files
+are stored as sent. See [attachments](attachments.md#privacy).
+
 ## Retention
 
 Each project has a retention period (default 90 days, `VAKA_DEFAULT_RETENTION_DAYS`). Errors,
-events, sessions and feedback older than that are deleted automatically. Change it with
+events, sessions, feedback and event attachments older than that are deleted automatically. Change it with
 `PATCH /api/v1/projects/{p}` `{"retention_days": 30}`; lowering it deletes older data within an hour.
 
 ## Deleting a user's data
@@ -66,7 +71,7 @@ To honour a deletion request (GDPR article 17), delete everything stored for a u
 curl -X DELETE -H "Authorization: Bearer $VAKA_TOKEN" {{ENDPOINT}}/api/v1/projects/web/users/user-123
 ```
 
-or use the MCP tool `delete_user_data`. This removes the user's errors, events, sessions and feedback (matched by user id or
+or use the MCP tool `delete_user_data`. This removes the user's errors, events, sessions, event attachments and feedback (matched by user id or
 contact email, with screenshots) and
 is recorded in the audit log. Data sent without `identify` is not linked to a user id and cannot be
 looked up per person. [Custom metrics](metrics.md) carry no user ids (set members are stored only
