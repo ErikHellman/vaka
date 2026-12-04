@@ -16,10 +16,12 @@ pub fn from_row(r: &AnyRow) -> ProjectInfo {
         retention_days: r.i("retention_days"),
         scrub_enabled: r.i("scrub_enabled") != 0,
         scrub_fields: r.s("scrub_fields"),
+        replay_enabled: r.i("replay_enabled") != 0,
+        replay_retention_days: r.i("replay_retention_days"),
     }
 }
 
-pub const COLS: &str = "id, slug, name, platform, retention_days, scrub_enabled, scrub_fields";
+pub const COLS: &str = "id, slug, name, platform, retention_days, scrub_enabled, scrub_fields, replay_enabled, replay_retention_days";
 
 pub async fn by_ingest_key(state: &AppState, key: &str) -> anyhow::Result<Option<ProjectInfo>> {
     let now = now_ms();
@@ -29,7 +31,7 @@ pub async fn by_ingest_key(state: &AppState, key: &str) -> anyhow::Result<Option
         }
     }
     let row = sqlx::query(&format!(
-        "SELECT p.id, p.slug, p.name, p.platform, p.retention_days, p.scrub_enabled, p.scrub_fields \
+        "SELECT p.id, p.slug, p.name, p.platform, p.retention_days, p.scrub_enabled, p.scrub_fields, p.replay_enabled, p.replay_retention_days \
          FROM ingest_keys k JOIN projects p ON p.id = k.project_id \
          WHERE k.key = $1 AND k.revoked_at IS NULL"
     ))
