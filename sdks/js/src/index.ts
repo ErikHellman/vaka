@@ -10,8 +10,9 @@
  * `@hellsoft/vaka-browser/feedback`.
  */
 import { parseStack, Frame } from './stack';
+import { installAutocapture, AutocaptureOptions } from './autocapture';
 
-export type { Frame };
+export type { Frame, AutocaptureOptions };
 export type Level = 'fatal' | 'error' | 'warning' | 'info';
 export type Props = Record<string, string | number | boolean | null | undefined>;
 
@@ -54,6 +55,12 @@ export interface Options {
   flags?: boolean;
   /** Stable id for flag bucketing when the user is not identified (default: the session id). */
   distinctId?: string;
+  /**
+   * Send `$rage_click`, `$dead_click`, `$outbound`, `$download` and `$form_submit` events with the
+   * element's selector (default true). Never reads form field values. Pass an object to turn single
+   * signals off, or false for none.
+   */
+  autocapture?: boolean | AutocaptureOptions;
   /** Fraction of error events to send, 0..1 (default 1). */
   errorSampleRate?: number;
   /** Don't send anything from localhost (default false). */
@@ -140,6 +147,7 @@ export function init(options: Options): void {
   if (opts.captureErrors) installErrorHandlers();
   if (opts.breadcrumbs) installBreadcrumbs();
   if (opts.autoPageviews) installPageviews();
+  if (opts.autocapture !== false) startAutocapture();
   const flushOnHide = () => flush(true);
   window.addEventListener('pagehide', flushOnHide);
   document.addEventListener('visibilitychange', () => {
@@ -565,6 +573,15 @@ function installBreadcrumbs() {
   }
 }
 
+let stopAutocapture: (() => void) | undefined;
+
+function startAutocapture() {
+  stopAutocapture = installAutocapture(typeof opts.autocapture === 'object' ? opts.autocapture : {}, (name, props) => {
+    track(name, props);
+    if (name === '$rage_click' || name === '$dead_click') addBreadcrumb({ category: 'ui.frustration', level: 'warning', message: `${name.slice(1)} ${props.selector}` });
+  });
+}
+
 function installPageviews() {
   const onNav = () => {
     const href = opts.hashRouting ? location.href : location.href.split('#')[0];
@@ -761,6 +778,8 @@ export function _reset(): void {
   lastEvent = undefined;
   unhandledListeners = [];
   backoffUntil = 0;
+  if (stopAutocapture) stopAutocapture();
+  stopAutocapture = undefined;
   if (timer) clearTimeout(timer);
   timer = undefined;
   origFetch = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : origFetch;

@@ -1,6 +1,7 @@
 // Script-tag entry point:
 // <script defer src="https://vaka.example.com/sdk/vaka.js" data-key="vk_..." data-release="1.2.3"></script>
-// Optional: data-traces-sample-rate="0.1" for page load, fetch and Web Vitals spans.
+// Optional: data-traces-sample-rate="0.1" for page load, fetch and Web Vitals spans;
+// data-autocapture="false" to turn off rage/dead click, outbound link, download and form submit events.
 import * as Vaka from './index';
 
 declare global {
@@ -24,6 +25,7 @@ if (script && script.dataset.key) {
     ignoreLocalhost: d.ignoreLocalhost === 'true',
     tracesSampleRate: d.tracesSampleRate ? Number(d.tracesSampleRate) : undefined,
     flags: d.flags === 'true',
+    autocapture: d.autocapture !== 'false',
     debug: d.debug === 'true',
   });
 }

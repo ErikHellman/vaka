@@ -23,6 +23,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `tracePropagationTargets` | same origin | URL prefixes (or RegExps) whose fetches get a W3C `traceparent` header so your backend can continue the trace |
 | `flags` | `false` | Load feature flags on init (and after `identify`); their values are attached to every item |
 | `distinctId` | session id | Stable id for flag bucketing before `identify()` |
+| `autocapture` | `true` | Rage clicks, dead clicks, outbound links, file downloads and form submits as `$` events (see [Autocapture](#autocapture)). `false` for none, or an object to turn single signals off |
 | `errorSampleRate` | `1` | Fraction of errors to send |
 | `ignoreLocalhost` | `false` | Send nothing from localhost |
 | `beforeSend` | | `(item) => item \| null` to edit or drop data |
@@ -30,7 +31,38 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 
 Script tag attributes: `data-key`, `data-endpoint`, `data-release`, `data-environment`,
 `data-pageviews="false"`, `data-hash="true"`, `data-errors="false"`,
-`data-ignore-localhost="true"`, `data-traces-sample-rate="0.1"`, `data-flags="true"`, `data-debug="true"`.
+`data-ignore-localhost="true"`, `data-traces-sample-rate="0.1"`, `data-flags="true"`, `data-autocapture="false"`,
+`data-debug="true"`.
+
+## Autocapture
+
+With `autocapture` on (the default) the SDK sends these events with the page URL and the element's
+CSS `selector` (plus `tag`, and `text`: the visible label of a link or button, at most 40 characters):
+
+| Event | When | Extra props |
+| --- | --- | --- |
+| `$rage_click` | 3 or more clicks within 1 s within 30 px | `clicks` |
+| `$dead_click` | A click on a link or button (not a submit button) with no DOM change, scroll or navigation within 2.5 s | `timeout_ms` |
+| `$outbound` | A click on a link to another host | `href` (no query or fragment), `host` |
+| `$download` | A click on a link with `download` or a file extension (pdf, zip, csv, dmg, apk, ...) | `href`, `file`, `extension` |
+| `$form_submit` | A form is submitted | `method`, `action` (path only), `form` (name or id), `fields` (count) |
+
+Form field values and the text of inputs, textareas and selects are never read. Rage and dead
+clicks are also added as `ui.frustration` breadcrumbs, so a crash right after one shows it.
+
+```js
+Vaka.init({ key, endpoint, autocapture: { deadClicks: false, elementText: false, deadClickTimeoutMs: 4000 } });
+```
+
+Options: `rageClicks`, `deadClicks`, `outboundLinks`, `downloads`, `formSubmits` (all `true`),
+`elementText` (`true`), `deadClickTimeoutMs` (`2500`). In markup, `data-vaka-mask` on an element
+drops the text of it and its children, `data-vaka-no-capture` sends nothing for clicks inside it,
+and `data-vaka-name="checkout-pay"` gives an element a stable selector (`[data-vaka-name="checkout-pay"]`).
+
+The events have type `autocapture`, so they don't count as custom events. Ask Vaka about them with
+the `frustration_signals` tool (rage and dead clicks by page and selector, with errors that
+followed), or break them down like any event: `analytics_breakdown` with
+`filters: {"event": "$outbound"}` and `dimension: "prop:host"`.
 
 ## API
 
