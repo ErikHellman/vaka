@@ -189,8 +189,10 @@ export function setTag(key: string, value: string): void {
 }
 
 export function addBreadcrumb(b: Breadcrumb): void {
-  crumbs.push({ timestamp: now(), level: 'info', ...b });
+  const crumb = { timestamp: now(), level: 'info' as Level, ...b };
+  crumbs.push(crumb);
   if (crumbs.length > MAX_BREADCRUMBS) crumbs = crumbs.slice(-MAX_BREADCRUMBS);
+  notify(hooks.crumb, crumb);
 }
 
 /** Report a caught error. */
@@ -214,6 +216,7 @@ export function captureError(error: unknown, ctx: CaptureContext = {}): string |
     trace_id: trace?.id,
     ...common(),
   });
+  notify(hooks.error, { eventId, error, handled: ctx.handled !== false });
   addBreadcrumb({ category: 'error', message: String((error as Error)?.message || error), level: 'error' });
   lastEvent = eventId;
   if (ctx.handled === false) {
@@ -757,6 +760,36 @@ function installTracing() {
 }
 
 /** Whether init() ran and the SDK is sending (false on ignored localhost or a rejected key). */
+type Hook<T> = ((v: T) => void)[];
+const hooks = { crumb: [] as Hook<Breadcrumb>, error: [] as Hook<{ eventId: string; error: unknown; handled: boolean }> };
+
+function notify<T>(list: Hook<T>, v: T) {
+  for (const cb of list) {
+    try {
+      cb(v);
+    } catch {
+      /* listener failed */
+    }
+  }
+}
+
+/**
+ * For Vaka's optional modules (session replay): the settings they need and what the core records.
+ * Not a public API.
+ */
+export const _internal = {
+  config: () =>
+    started && !disabled ? { key: opts.key, endpoint: opts.endpoint, release: opts.release, environment: opts.environment, userId, debug: !!opts.debug } : undefined,
+  onBreadcrumb(cb: (b: Breadcrumb) => void): () => void {
+    hooks.crumb.push(cb);
+    return () => void (hooks.crumb = hooks.crumb.filter((x) => x !== cb));
+  },
+  onError(cb: (e: { eventId: string; error: unknown; handled: boolean }) => void): () => void {
+    hooks.error.push(cb);
+    return () => void (hooks.error = hooks.error.filter((x) => x !== cb));
+  },
+};
+
 export function isActive(): boolean {
   return started && !disabled;
 }
