@@ -38,6 +38,7 @@ mod query;
 mod ratelimit;
 mod readonly;
 mod s3;
+mod spaninsights;
 mod scrub;
 mod secretbox;
 mod sms;

@@ -38,6 +38,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/ownership/apply", post(apply_ownership))
         .route("/api/v1/projects/{p}/code-mappings", get(get_code_mappings).put(put_code_mappings))
         .route("/api/v1/issues/{id}/fix-context", get(fix_context))
+        .merge(crate::spaninsights::router())
         .route("/api/v1/issues/{id}/precursors", get(issue_precursors))
         .route("/api/v1/projects/{p}/sessions/{session_id}/timeline", get(session_timeline))
         .route("/api/v1/projects/{p}/performance/summary", get(perf_summary))

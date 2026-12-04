@@ -55,6 +55,30 @@ App starts: send a root span with op `app.start.cold` (process start to first fr
 Common filters: `since` (default 24h), `until`, `environment`, `release`, `transaction`, `limit`.
 `op` filters accept a trailing `*` for a prefix (`http.*`).
 
+## Database, HTTP, cache and queue insights
+
+These read child spans and follow OpenTelemetry semantic conventions, so OTLP traces work without
+extra setup. `transaction` limits them to the traces of one transaction.
+
+| REST (`/api/v1/projects/{p}/...`) | MCP | What it answers |
+| --- | --- | --- |
+| `performance/db-queries` | `db_queries` | Queries by normalized statement (literals become `?`): count, calls per trace, avg/p50/p95, total time, share of database time, errors, slowest trace (`query`, `system`, `sort`: total, count, p95, avg, per_trace, errors) |
+| `performance/http-dependencies` | `http_dependencies` | Outbound calls by host or route: count, p50/p95, total time, failure rate (5xx or error), 4xx count, calls per trace (`group_by`: host or route, `host`) |
+| `performance/caches` | `cache_stats` | Reads, writes, hits, misses, hit rate, read latency and item size per key pattern (`user:42:profile` groups as `user:*:profile`) |
+| `performance/queues` | `queue_stats` | Per destination: published, processed, failures, processing p95, wait before processing (avg/p95), retries, backlog growth |
+
+What the spans need:
+
+| Insight | op | Attributes |
+| --- | --- | --- |
+| Database | `db` or `db.*` (OTLP spans with `db.system` map to `db`) | `db.query.text` or `db.statement` (else the span name), `db.system.name` or `db.system` |
+| HTTP | `http.client` | Host from `server.address`, `url.full` or `http.url`; a name like `GET https://api.example.com/x` works too |
+| Cache | `cache.get`, `cache.put` (any `cache.*`) | `cache.key`, `cache.hit` (true/false), `cache.item_size` (bytes), `cache.system` |
+| Queue | `queue.publish`, `queue.process` (OTLP producer/consumer spans with `messaging.system` map to these) | `messaging.destination.name`, `messaging.system`, optional `messaging.message.receive.latency` (ms) and `messaging.message.retry.count` |
+
+Wait time is `messaging.message.receive.latency` when set, else the time from the publish span to a
+process span that is its child in the same trace.
+
 Web Vitals ratings follow web.dev: LCP good up to 2500 ms and poor above 4000; INP 200/500 ms;
 CLS 0.1/0.25; FCP 1800/3000 ms; TTFB 800/1800 ms.
 

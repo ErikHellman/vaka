@@ -55,6 +55,10 @@ Read (everything a read token can call):
 | `get_trace` | One trace as a span tree with self time, errors and logs |
 | `search_logs` | Search OpenTelemetry logs by text, severity, trace, service and release |
 | `span_breakdown` | Where a transaction's time goes, by child span |
+| `db_queries` | Database queries by normalized statement: count, calls per trace, p95, total time |
+| `http_dependencies` | Outbound HTTP calls by host or route: volume, p95, failures |
+| `cache_stats` | Cache hit rate, read latency and item size by key pattern |
+| `queue_stats` | Queue throughput, processing time, failures and wait time by destination |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
 | `get_code_mappings` | How stack paths map to repository paths |
 | `list_issue_events` | Recent individual events for an issue |

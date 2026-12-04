@@ -29,6 +29,16 @@ fn is_id_segment(seg: &str) -> bool {
     digits || hexish || uuid
 }
 
+/// The host of `METHOD scheme://host[:port]/path` (lowercased, without port and credentials).
+pub fn url_host(name: &str) -> Option<String> {
+    let rest = name.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.split(':').next().unwrap_or("").to_string() };
+    let host = host.trim().to_lowercase();
+    (!host.is_empty() && host.len() <= 255).then_some(host)
+}
+
 /// Group HTTP transactions: `GET /users/123?x=1` -> `GET /users/:id`.
 pub fn normalize_http_name(name: &str) -> String {
     let (method, rest) = match name.split_once(' ') {
@@ -82,6 +92,14 @@ pub fn span_row(project: &ProjectInfo, s: &SpanItem, received_at: i64) -> Result
         name = normalize_http_name(&name);
     }
     let transaction = s.transaction.clone().filter(|t| !t.is_empty()).map(|t| if grouped { normalize_http_name(&t) } else { truncate(&t, 500) });
+    let mut attributes: BTreeMap<String, String> =
+        s.attributes.iter().take(64).map(|(k, v)| (truncate(k, 128), truncate(&crate::models::value_to_string(v), 1024))).collect();
+    // Grouping drops the host from `GET https://api.example.com/x`; keep it for http_dependencies.
+    if op.starts_with("http.client") && !["server.address", "url.full", "http.url"].iter().any(|k| attributes.contains_key(*k)) {
+        if let Some(host) = url_host(s.name.trim()) {
+            attributes.insert("server.address".into(), host);
+        }
+    }
     Ok(SpanRow {
         project_id: project.id.clone(),
         trace_id,
@@ -103,7 +121,7 @@ pub fn span_row(project: &ProjectInfo, s: &SpanItem, received_at: i64) -> Result
         user_id: s.user_id.clone().unwrap_or_default(),
         http_method: http.method.unwrap_or_default().to_uppercase(),
         http_status: http.status_code.unwrap_or(0),
-        attributes: s.attributes.iter().take(64).map(|(k, v)| (truncate(k, 128), truncate(&crate::models::value_to_string(v), 1024))).collect(),
+        attributes,
         measurements: s.measurements.iter().take(32).filter(|(_, v)| v.is_finite()).map(|(k, v)| (truncate(&k.to_lowercase(), 64), *v)).collect(),
         retention_days: project.retention_days as u16,
     })
@@ -636,6 +654,9 @@ mod tests {
         assert_eq!(normalize_http_name("POST https://api.example.com/v1/carts/550e8400-e29b-41d4-a716-446655440000"), "POST /v1/carts/:id");
         assert_eq!(normalize_http_name("/pricing"), "/pricing");
         assert_eq!(normalize_http_name("checkout"), "checkout");
+        assert_eq!(url_host("GET https://user:pw@API.example.com:8443/v1/x?y=1").as_deref(), Some("api.example.com"));
+        assert_eq!(url_host("GET http://[::1]:80/").as_deref(), Some("[::1]"));
+        assert_eq!(url_host("GET /relative"), None);
     }
 
     #[test]
