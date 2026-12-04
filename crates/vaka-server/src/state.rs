@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ProjectInfo {
     pub id: String,
     pub slug: String,
@@ -12,6 +12,8 @@ pub struct ProjectInfo {
     pub retention_days: i64,
     pub scrub_enabled: bool,
     pub scrub_fields: String,
+    pub replay_enabled: bool,
+    pub replay_retention_days: i64,
 }
 
 pub struct AppStateInner {

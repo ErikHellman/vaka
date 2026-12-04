@@ -20,6 +20,8 @@ Vaka is a self-hosted crash reporting and analytics service built for coding age
   ([flags](flags.md)).
 - **User feedback**: a feedback widget and crash prompt for web apps, screenshots, sentiment and
   topics, linked to the crash it is about ([feedback](feedback.md)).
+- **Session replay**: masked DOM recordings of browser sessions with an error, a player in the
+  dashboard and step-by-step action logs for agents ([replay](replay.md)).
 - **Alerts and agent triggers**: webhooks, Slack, email, SMS, GitHub `repository_dispatch` or GitHub
   issues ([alerts](alerts.md)); anomaly detection and scheduled digests ([anomalies](anomalies.md)).
 - **Monitoring**: heartbeat monitors for cron jobs, HTTP uptime checks and TLS certificate
@@ -42,6 +44,6 @@ an agent "what broke in yesterday's release and why?" and let it fix the bug.
 
 - [REST API](api.md) · [MCP tools](mcp.md) · [Ingest protocol](ingest.md)
 - [CLI](cli.md) · [Alerts](alerts.md) · [Privacy and data retention](privacy.md)
-- [Performance](performance.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Attachments and minidumps](attachments.md) · [Monitoring](monitoring.md) · [Issue grouping](grouping.md) · [OpenTelemetry](opentelemetry.md)
+- [Performance](performance.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Session replay](replay.md) · [Attachments and minidumps](attachments.md) · [Monitoring](monitoring.md) · [Issue grouping](grouping.md) · [OpenTelemetry](opentelemetry.md)
 
 Vaka is open source under MIT or Apache-2.0: https://github.com/ErikHellman/vaka

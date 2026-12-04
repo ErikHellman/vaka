@@ -40,6 +40,7 @@ mod projects;
 mod query;
 mod ratelimit;
 mod readonly;
+mod replay;
 mod s3;
 mod scrub;
 mod secretbox;

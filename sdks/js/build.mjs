@@ -19,3 +19,9 @@ const core = (target) => ({
 await build({ ...common, entryPoints: ['src/feedback.ts'], format: 'esm', outfile: 'dist/feedback.mjs', plugins: [core('./vaka.mjs')] });
 await build({ ...common, entryPoints: ['src/feedback.ts'], format: 'cjs', outfile: 'dist/feedback.cjs', plugins: [core('./vaka.cjs')] });
 await build({ ...common, entryPoints: ['src/feedback-script.ts'], format: 'iife', minify: true, outfile: 'dist/vaka-feedback.min.js', plugins: [core('global')] });
+
+// Session replay: a separate entry with rrweb's recorder, so pages without replay don't pay for it.
+// Undefined values in the rrweb options are fine; minify keeps class names it needs.
+await build({ ...common, entryPoints: ['src/replay.ts'], format: 'esm', outfile: 'dist/replay.mjs', plugins: [core('./vaka.mjs')] });
+await build({ ...common, entryPoints: ['src/replay.ts'], format: 'cjs', outfile: 'dist/replay.cjs', plugins: [core('./vaka.cjs')] });
+await build({ ...common, entryPoints: ['src/replay-script.ts'], format: 'iife', minify: true, outfile: 'dist/vaka-replay.min.js', plugins: [core('global')] });
