@@ -7,34 +7,53 @@
 Crash reporting, performance and product analytics for the agentic era. Vaka collects crashes,
 errors, traces, release health and privacy-friendly web and mobile analytics, and exposes all of
 it through a REST API and an MCP server, so coding agents can query data, triage issues and open
-fix PRs. There is no dashboard: the web UI only covers setup and administration.
+fix PRs. The server has no dashboard of its own: its web UI only covers setup and administration,
+and an optional [Vaka dashboard](https://github.com/ErikHellman/vaka-dashboard) is a separate app
+for people who want charts and a session replay player.
 
 - **Crash and error reporting**: grouping into issues, breadcrumbs, regressions and server-side
   symbolication (JS source maps, Android R8/ProGuard, iOS dSYM, Rust/ELF debug info). Android ANRs
-  and native (NDK) crashes, iOS app hangs.
+  and native (NDK) crashes, iOS app hangs. Native minidumps (Crashpad, Breakpad, Electron) and
+  event attachments such as log tails.
+- **Grouping and noise control**: fingerprint and stack trace rules, merge and unmerge, inbound
+  filters, sample rates and spike protection, with ingest stats that say what was dropped and why.
 - **Fix context for agents**: stack frames linked to repository source at the release's commit,
   suspect commits, CODEOWNERS-like owners, and `Fixes WEB-12` trailers that resolve an issue in
   the release that ships the fix. `get_fix_context` returns all of it in one call.
 - **Release health**: crash-free users and sessions, ANR and hang rates, adoption per release.
 - **Performance tracing**: spans and traces, latency percentiles, slow endpoints, app start times,
-  Web Vitals (LCP, INP, CLS, FCP, TTFB) and p95 regressions between releases.
-- **OpenTelemetry ingestion**: OTLP/HTTP traces and logs (protobuf or JSON) from any backend.
+  Web Vitals (LCP, INP, CLS, FCP, TTFB) and p95 regressions between releases. Database, HTTP,
+  cache and queue insights, and performance issues (N+1 queries, slow queries, main-thread I/O)
+  opened from spans automatically.
+- **Profiling**: CPU profiles from the Go, Node.js and Python SDKs or any pprof file, with hot
+  functions per endpoint and per release.
+- **Custom metrics**: counters, gauges, distributions, sets and timings from every SDK or OTLP,
+  with `metric_threshold` alerts.
+- **AI agent and MCP server monitoring**: agent runs with transcripts, tool failures, token usage
+  and cost per model, and MCP server health from OpenTelemetry GenAI spans.
+- **OpenTelemetry ingestion**: OTLP/HTTP traces, logs and metrics (protobuf or JSON) from any backend.
 - **Web and mobile analytics**: cookieless, no personal data by default (Plausible-style), with
-  country lookup from a bundled, self-updating GeoIP database.
+  country lookup from a bundled, self-updating GeoIP database. Web autocapture of rage clicks,
+  dead clicks, outbound links, downloads and form submits.
 - **Product analytics**: funnels, retention, paths, cohorts, stickiness, lifecycle, goals, revenue,
-  session timelines, crash precursors and per-user timelines for users the app identifies.
+  session timelines, crash precursors and per-user timelines for users the app identifies. User
+  and group profiles with identity merge and per-account analytics.
+- **Data tools**: tracking plan, annotations, lookup tables, NDJSON/Parquet export, scheduled S3
+  exports and cohort sync to webhooks.
 - **Feature flags and experiments**: rollouts and targeting, flag health per variant, experiment
   results with uplift, confidence interval and p-value.
 - **User feedback**: a web feedback widget and crash prompt with screenshots, sentiment and topics
   tagging, linked to crashes and readable by agents.
+- **Session replay for the web**: masked rrweb recordings around errors, with an action log and
+  repro steps that agents read instead of watching video.
 - **Alerts, webhooks and agent triggers**: webhook, Slack, email, SMS (46elks, Twilio, Sinch), GitHub `repository_dispatch` or a
   GitHub issue on new issues, regressions, spikes, thresholds and more, with a delivery log.
 - **Anomaly detection and digests**: daily or weekly digests in any time zone, with an optional
   narrative written by any OpenAI-compatible LLM.
-- **Agent-first**: MCP server at `/mcp` (about 80 tools), REST API at `/api/v1`, `llms.txt` and
+- **Agent-first**: MCP server at `/mcp` (about 135 tools), REST API at `/api/v1`, `llms.txt` and
   install guides written for coding agents.
 - **Self-hosted**: one Rust binary plus ClickHouse; metadata in SQLite or Postgres; debug files on
-  disk or in S3-compatible storage. Docker Compose (with optional
+  disk or in S3-compatible storage, cleaned up by per-project file retention. Docker Compose (with optional
   Caddy HTTPS and Postgres) and a Fly.io deploy script included, all driven by env files.
 
 ## Quick start

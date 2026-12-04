@@ -17,6 +17,7 @@ const nav = [
   ['MCP server', 'mcp'],
   ['REST API', 'api'],
   ['CLI', 'cli'],
+  ['Changelog', 'changelog'],
   ['Issue grouping', 'grouping'],
   ['Filtering and sampling', 'filtering'],
   ['Alerts', 'alerts'],
@@ -24,9 +25,15 @@ const nav = [
   ['Real-time', 'realtime'],
   ['Grafana', 'grafana'],
   ['Performance', 'performance'],
+  ['Profiling', 'profiling'],
+  ['Custom metrics', 'metrics'],
   ['Feature flags', 'flags'],
   ['Anomalies and digests', 'anomalies'],
   ['User feedback', 'feedback'],
+  ['Session replay', 'replay'],
+  ['User profiles and groups', 'people'],
+  ['Data governance', 'governance'],
+  ['Data export', 'export'],
   ['Attachments and minidumps', 'attachments'],
   ['Stored files and retention', 'storage'],
   ['OpenTelemetry', 'opentelemetry'],
@@ -59,7 +66,9 @@ const rewriteLinks = (html, depth) => {
     .replaceAll(`href="${ENDPOINT}/llms.txt"`, `href="${up}llms.txt"`)
     .replace(/href="((?:\.\.\/)*[a-z0-9/-]+)\.md(#[^"]*)?"/g, (_, p, h = '') => `href="${p}.html${h}"`)
     .replace(/href="((?:\.\.\/)*install\/[a-z]+)"/g, (_, p) => `href="${p}.html"`)
-    .replace(/href="((?:\.\.\/)*)index\.html"/g, (_, p) => `href="${p || './'}"`);
+    .replace(/href="((?:\.\.\/)*)index\.html"/g, (_, p) => `href="${p || './'}"`)
+    // Release how-tos are not on the site; link to them on GitHub.
+    .replace(/href="(?:\.\.\/)*releasing\/([a-z]+)\.html"/g, (_, f) => `href="${REPO}/blob/main/docs/releasing/${f}.md"`);
 };
 
 // Live status badges, rendered by GitHub/shields.io at view time so they never go stale.
@@ -70,7 +79,7 @@ const badges =
 
 const SITE = 'https://vaka.hellsoft.se';
 const DESCRIPTION =
-  'Vaka is a self-hosted crash reporting and analytics service built for coding agents: errors, crashes, web and product analytics for web, mobile and backend apps, queried over MCP and a REST API.';
+  'Vaka is a self-hosted crash reporting and analytics service built for coding agents: errors, crashes, performance, profiling, metrics, session replay, AI agent monitoring, web and product analytics for web, mobile and backend apps, queried over MCP and a REST API.';
 const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 // Favicons and social-preview tags. Absolute URLs for og:image so link unfurlers can fetch it.
@@ -144,7 +153,32 @@ function render(src, slug, depth) {
   fs.writeFileSync(path.join(out, `${file}.md`), md); // raw Markdown for agents
 }
 
-for (const [, slug] of nav) render(path.join(docs, `${slug}.md`), slug, 0);
+// Changelog: the release notes in docs/releases, newest first, as one generated page.
+const releaseDir = path.join(docs, 'releases');
+const versionKey = (f) => f.replace(/^v|\.md$/g, '').split('.').map(Number);
+const releases = fs
+  .readdirSync(releaseDir)
+  .filter((f) => /^v\d+\.\d+\.\d+\.md$/.test(f))
+  .sort((a, b) => {
+    const [x, y] = [versionKey(a), versionKey(b)];
+    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+  });
+const changelog =
+  '# Changelog\n\nRelease notes for each Vaka version, newest first. Downloads are on the ' +
+  `[GitHub releases page](${REPO}/releases).\n\n` +
+  releases
+    .map((f) => {
+      const v = f.replace(/\.md$/, '');
+      // Demote the notes' own headings so each release is one section.
+      const body = fs.readFileSync(path.join(releaseDir, f), 'utf8').replace(/^(#+) /gm, '#$1 ');
+      return `## ${v}\n\n${body.trim()}\n`;
+    })
+    .join('\n');
+const changelogSrc = path.join(out, '.changelog.md');
+fs.writeFileSync(changelogSrc, changelog);
+
+for (const [, slug] of nav) render(slug === 'changelog' ? changelogSrc : path.join(docs, `${slug}.md`), slug, 0);
+fs.rmSync(changelogSrc);
 for (const p of installs) render(path.join(docs, 'install', `${p}.md`), `install/${p}`, 1);
 
 fs.writeFileSync(
