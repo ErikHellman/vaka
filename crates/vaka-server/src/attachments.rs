@@ -456,14 +456,17 @@ pub async fn erase_user(state: &AppState, project_id: &str, user: &str) -> anyho
     delete_where(state, "project_id = $1 AND user_id = $2 AND user_id != ''", &[Bind::S(project_id.into()), Bind::S(user.into())]).await
 }
 
-/// Links pending attachments every 15 seconds.
+/// Stack-walks minidumps and links pending attachments every few seconds.
 pub fn spawn_worker(state: AppState) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(15));
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
         loop {
             tick.tick().await;
             if crate::readonly::requested() {
                 continue;
+            }
+            if let Err(e) = crate::minidumps::process_pending(&state).await {
+                tracing::warn!("minidump processing failed: {e:#}");
             }
             if let Err(e) = link_pending(&state, None).await {
                 tracing::warn!("attachment links failed: {e:#}");
