@@ -58,7 +58,7 @@ without activity). Segments are sent every 10 seconds, gzipped, to `POST /ingest
 
 ### What is masked
 
-- **Inputs:** always masked. `data-vaka-unmask` on a field (or a parent) shows its value, except
+- **Inputs:** always masked, hidden inputs (CSRF tokens) included. `data-vaka-unmask` on a field (or a parent) shows its value, except
   for passwords, email and phone fields, and fields whose name or autocomplete looks like a
   password, card, CVC, token or one-time code.
 - **Text:** masked unless `maskAllText: false`. With masking on, `data-vaka-unmask` reveals an
@@ -66,6 +66,8 @@ without activity). Segments are sent every 10 seconds, gzipped, to `POST /ingest
 - **Media:** blocked by default. `data-vaka-block` removes any element from the recording.
 - **Server side:** when the project scrubs data (the default), emails, card numbers and secrets
   in the recorded text, URLs and attributes are filtered before storage.
+- **Not masked:** other attribute values (`title`, `alt`, `placeholder`, `aria-label`, link
+  `href`s). Keep personal data out of them, or put `data-vaka-block` on the element.
 
 Tip: unmask navigation, buttons and headings (`<nav data-vaka-unmask>`), so the action log reads
 `click button "Checkout"` instead of `click button "***"`.

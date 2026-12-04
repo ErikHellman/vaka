@@ -46,6 +46,11 @@ impl S3Config {
         })
     }
 
+    /// The request URL for an object key ("" = the bucket itself).
+    pub fn url_for(&self, key: &str) -> String {
+        self.location(key).0
+    }
+
     /// (url, host, canonical uri) for an object key ("" = the bucket itself).
     fn location(&self, key: &str) -> (String, String, String) {
         let (scheme, rest) = self.endpoint.split_once("://").unwrap_or(("https", &self.endpoint));

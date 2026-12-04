@@ -126,3 +126,53 @@ mod defang_tests {
         );
     }
 }
+
+/// Case-insensitive wildcard match (`*` any run, `?` one character) in O(pattern x text) time.
+/// The text is often app-supplied (error messages), so no backtracking blow-up.
+pub fn wildcard(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star: Option<(usize, usize)> = None;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || (p[pi] != '*' && p[pi] == t[ti])) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some((pi, ti));
+            pi += 1;
+        } else if let Some((sp, st)) = star {
+            pi = sp + 1;
+            ti = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|c| *c == '*')
+}
+
+#[cfg(test)]
+mod wildcard_tests {
+    use super::wildcard;
+
+    #[test]
+    fn matches_like_before() {
+        assert!(wildcard("*Connection Refused*", "error: connection refused by host"));
+        assert!(!wildcard("conn?", "connection"));
+        assert!(wildcard("conn*", "connection"));
+        assert!(wildcard("a?c", "abc"));
+        assert!(wildcard("*", ""));
+        assert!(!wildcard("a", ""));
+        assert!(wildcard("*b*", "abc"));
+        assert!(!wildcard("*b*d", "abcabc"));
+    }
+
+    #[test]
+    fn no_backtracking_blowup() {
+        let text = "a".repeat(20_000);
+        let start = std::time::Instant::now();
+        assert!(!wildcard("*a*a*a*a*a*a*a*a*b", &text));
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+}

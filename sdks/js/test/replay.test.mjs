@@ -47,7 +47,9 @@ test('buffers until an error, then uploads the history with the error marker', a
   identify('u7');
   startReplay();
   assert.equal(replayId(), sessionId());
-  assert.equal(rec.options.maskAllInputs, true);
+  assert.equal(rec.options.maskInputOptions.text, true);
+  assert.equal(rec.options.maskInputOptions.hidden, true, 'hidden inputs (CSRF tokens) are masked');
+  assert.equal(rec.options.maskInputOptions.password, true);
   assert.equal(rec.options.maskTextSelector, '*');
   assert.match(rec.options.blockSelector, /img/);
   rec.emit({ type: 4, timestamp: 1, data: { href: 'https://shop.test/' } });

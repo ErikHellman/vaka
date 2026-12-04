@@ -380,8 +380,14 @@ fn destination_client(state: &AppState, d: &Destination, secret: &str) -> Result
             Ok((s3, prefix))
         }
         "s3" => {
-            let bucket = d.bucket.clone().filter(|b| !b.trim().is_empty()).ok_or("destination.bucket is required")?;
-            let region = d.region.clone().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "us-east-1".into());
+            let bucket = d.bucket.clone().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).ok_or("destination.bucket is required")?;
+            if !valid_bucket(&bucket) {
+                return Err("destination.bucket must be an S3 bucket name: 3 to 63 lowercase letters, digits, `.` or `-`".into());
+            }
+            let region = d.region.clone().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).unwrap_or_else(|| "us-east-1".into());
+            if region.len() > 32 || !region.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err("destination.region must be letters, digits and `-` (e.g. eu-north-1)".into());
+            }
             let endpoint = d.endpoint.clone().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| format!("https://s3.{region}.amazonaws.com"));
             crate::netguard::check_url(&endpoint, state.config.allow_private_alert_targets)?;
             let mut prefix = d.prefix.clone().unwrap_or_default().trim_start_matches('/').to_string();
@@ -397,11 +403,22 @@ fn destination_client(state: &AppState, d: &Destination, secret: &str) -> Result
                 prefix: String::new(),
                 path_style: d.path_style.unwrap_or(d.endpoint.is_some()),
             };
+            // The bucket ends up in the host name (virtual-hosted style), so check the final URL too.
+            crate::netguard::check_url(&cfg.url_for(""), state.config.allow_private_alert_targets)?;
             let http = export_client(state.config.allow_private_alert_targets).map_err(|e| e.to_string())?;
             Ok((S3::with_client(cfg, http), prefix))
         }
         other => Err(format!("destination.kind must be server or s3, not `{other}`")),
     }
+}
+
+/// S3 bucket naming rules (also keeps the name from changing the request's host or path).
+fn valid_bucket(b: &str) -> bool {
+    (3..=63).contains(&b.len())
+        && b.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-')
+        && b.as_bytes()[0].is_ascii_alphanumeric()
+        && b.as_bytes()[b.len() - 1].is_ascii_alphanumeric()
+        && !b.contains("..")
 }
 
 /// Object key for one dataset and period: `<prefix><project>/<dataset>/<YYYY-MM-DD>/<HH>.<ext>`
@@ -675,6 +692,14 @@ async fn rest_run_schedule(State(s): State<AppState>, p: Principal, Path((projec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bucket_names() {
+        assert!(valid_bucket("my-exports.2026"));
+        for bad in ["ab", "127.0.0.1:8123/x#", "evil.com/", "a@b", "UPPER", "-lead", "trail.", "a..b", "x?y"] {
+            assert!(!valid_bucket(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn keys_and_sql() {

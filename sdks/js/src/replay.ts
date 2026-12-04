@@ -42,6 +42,10 @@ const SEGMENT_BYTES = 1_000_000;
 const BUFFER_MS = 60_000;
 const STATE_KEY = 'vaka_replay';
 const SENSITIVE_TYPES = ['password', 'email', 'tel'];
+const MASK_INPUTS = {
+  color: true, date: true, 'datetime-local': true, email: true, month: true, number: true, range: true, search: true,
+  tel: true, text: true, time: true, url: true, week: true, textarea: true, select: true, password: true, hidden: true,
+};
 const SENSITIVE_NAME = /pass|pwd|card|cc-|cvc|cvv|iban|ssn|secret|token|otp|one-time/i;
 
 let recordImpl: RecordFn = record;
@@ -163,7 +167,8 @@ export function startReplay(options: ReplayOptions = {}): void {
     recordImpl({
       emit: (e: Ev, isCheckout?: boolean) => onEvent(e, !!isCheckout),
       checkoutEveryNms: mode === 'buffer' ? BUFFER_MS / 2 : undefined,
-      maskAllInputs: true,
+      // Every input type; rrweb's `maskAllInputs: true` leaves hidden inputs (CSRF tokens, ids) in the clear.
+      maskInputOptions: MASK_INPUTS as Record<string, boolean>,
       maskInputFn: (text: string, el: HTMLElement) => (unmasked(el) && !sensitive(el) ? text : stars(text)),
       maskTextSelector: opts.maskAllText ? '*' : '[data-vaka-mask]',
       maskTextFn: (text: string, el: HTMLElement | null) => (opts.maskAllText && unmasked(el) ? text : stars(text)),

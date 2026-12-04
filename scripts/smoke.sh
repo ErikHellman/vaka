@@ -919,7 +919,8 @@ else
   [ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake/run" | j 'd["files_written_now"]')" = "0" ] || fail "export schedule not idempotent"
   curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake" >/dev/null || fail "delete export schedule"
 fi
-curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"x","destination":{"kind":"s3","bucket":"b","endpoint":"http://169.254.169.254","access_key_id":"a","secret_access_key":"s"}}' | grep -q "can't write\|not a public" || fail "export destination validation"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"x","destination":{"kind":"s3","bucket":"exports-b","endpoint":"http://169.254.169.254","access_key_id":"a","secret_access_key":"s"}}' | grep -q "can't write\|not a public" || fail "export destination validation"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"x","destination":{"kind":"s3","bucket":"127.0.0.1:8123/x#","access_key_id":"a","secret_access_key":"s"}}' | grep -q "S3 bucket name" || fail "export bucket name validation"
 
 # Cohort sync: membership changes go to a webhook, signed; only changes after the first run.
 curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohorts" -d '{"name":"lk-buyers","identity":"user","criteria":[{"event":"lk_buy"}]}' >/dev/null || fail "sync cohort"
