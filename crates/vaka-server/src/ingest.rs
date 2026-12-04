@@ -26,6 +26,7 @@ pub fn router() -> Router<AppState> {
         .route("/ingest/v1/replay", post(replay).layer(axum::extract::DefaultBodyLimit::max(crate::replay::MAX_SEGMENT_BYTES)))
         .route("/ingest/v1/feedback", post(feedback).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/ingest/v1/attachments", post(attachments).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route("/ingest/v1/minidump", post(minidump).layer(axum::extract::DefaultBodyLimit::max(128 * 1024 * 1024)))
         .route("/ingest/v1/{kind}", post(single_kind))
         .route("/ingest/v1/monitors/{slug}/check-ins", post(monitor_check_in))
         .route("/ingest/v1/monitors/{slug}/{status}", get(monitor_check_in_short).post(monitor_check_in_short))
@@ -409,6 +410,76 @@ async fn attachments(
     let event_id = event_id.ok_or_else(|| bad("missing `event_id` field (the error event's UUID)".into()))?;
     let stored = crate::attachments::store(&state, &project, &event_id, "attachment", uploads, &Value::Null).await.map_err(feedback_error)?;
     Ok((StatusCode::ACCEPTED, Json(json!({"event_id": event_id, "attachments": stored}))).into_response())
+}
+
+/// Native crash minidumps, in the Breakpad/Crashpad upload form: the dump in the
+/// `upload_file_minidump` part (or any file part starting with `MDMP`), annotations as text
+/// fields, other files as attachments. The key may be `?key=` since crash reporters are
+/// configured with a URL. Answers `200` with the event id as plain text, as Crashpad expects.
+async fn minidump(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(q): Query<KeyQuery>,
+    req: axum::extract::Request,
+) -> Result<Response, IngestError> {
+    use axum::extract::FromRequest;
+    let headers = req.headers().clone();
+    let project = authenticate(&state, &headers, &q).await?;
+    let _slot = crate::readonly::Pending::try_acquire(1).ok_or_else(read_only_error)?;
+    let now = now_ms();
+    if !crate::ratelimit::INGEST.take_n(&project.id, 1, state.config.ingest_per_project_minute, now) {
+        return Err(IngestError(StatusCode::TOO_MANY_REQUESTS, "this project is over its ingest rate limit, retry with backoff".into()));
+    }
+    let bad = |m: String| IngestError(StatusCode::BAD_REQUEST, m);
+    let mut mp = axum::extract::Multipart::from_request(req, &state)
+        .await
+        .map_err(|e| bad(format!("send multipart/form-data with the dump in an `upload_file_minidump` part: {e}")))?;
+    let mut fields = BTreeMap::new();
+    let mut dump: Option<crate::attachments::Upload> = None;
+    let mut extra = Vec::new();
+    while let Some(mut field) = mp.next_field().await.map_err(|e| bad(format!("bad multipart body: {e}")))? {
+        let name = field.name().unwrap_or("").to_string();
+        if field.file_name().is_none() && name != "upload_file_minidump" {
+            if fields.len() < 100 {
+                let text = field.text().await.map_err(|e| bad(e.to_string()))?;
+                fields.insert(truncate(&name, 128), truncate(&text, 4096));
+            }
+            continue;
+        }
+        let file_name = field.file_name().map(String::from).unwrap_or_else(|| name.clone());
+        let content_type = field.content_type().unwrap_or("").to_string();
+        let limit = if name == "upload_file_minidump" { crate::minidumps::max_bytes() } else { crate::attachments::max_file_bytes() };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(|e| bad(format!("upload interrupted: {e}")))? {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() > limit {
+                return Err(IngestError(StatusCode::PAYLOAD_TOO_LARGE, format!("`{file_name}` is larger than {} MB", limit / (1024 * 1024))));
+            }
+        }
+        let upload = crate::attachments::Upload { name: file_name, content_type, bytes };
+        if dump.is_none() && (name == "upload_file_minidump" || crate::minidumps::is_minidump(&upload.bytes)) {
+            if !crate::minidumps::is_minidump(&upload.bytes) {
+                return Err(bad("`upload_file_minidump` is not a minidump (no MDMP header)".into()));
+            }
+            dump = Some(upload);
+        } else {
+            extra.push(upload);
+        }
+    }
+    let mut dump = dump.ok_or_else(|| bad("missing minidump: send it in an `upload_file_minidump` file part".into()))?;
+    if dump.name.is_empty() || dump.name == "upload_file_minidump" {
+        dump.name = "minidump.dmp".into();
+    }
+    let event_id = fields.get("event_id").and_then(|e| crate::attachments::valid_event_id(e)).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let ctx = build_ctx(&state, &headers, peer, sdk_from_headers(&headers));
+    let meta = crate::minidumps::meta_from_fields(&fields, &ctx.sdk, &ctx.country, &ctx.user_agent);
+    crate::attachments::store(&state, &project, &event_id, "minidump", vec![dump], &meta).await.map_err(feedback_error)?;
+    if !extra.is_empty() {
+        if let Err(e) = crate::attachments::store(&state, &project, &event_id, "attachment", extra, &Value::Null).await {
+            tracing::warn!("minidump extra attachments dropped: {}", e.message());
+        }
+    }
+    Ok((StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], event_id).into_response())
 }
 
 fn build_ctx(state: &AppState, headers: &HeaderMap, peer: SocketAddr, sdk: SdkInfo) -> RequestCtx {
@@ -812,6 +883,7 @@ fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx)
     let ty = match e.name.as_str() {
         "pageview" => "pageview",
         "screen_view" => "screen_view",
+        n if crate::autocapture::is_autocapture(n) => "autocapture",
         _ => "custom",
     };
     let q = |k: &str| query.get(k).cloned().unwrap_or_default();

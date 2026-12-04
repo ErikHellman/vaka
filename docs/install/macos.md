@@ -61,6 +61,21 @@ Native crashes are symbolicated on the server with the debug files of the same b
 
 `VAKA_TOKEN` must be a read-write API token for the project; keep it in CI secrets, never in the app.
 
+## 3b. Native crashes (C, C++, Electron, Qt)
+
+Crashes in native code that the language SDK can't catch are sent as minidumps. Point the app's
+crash reporter at `{{ENDPOINT}}/ingest/v1/minidump?key={{KEY}}`:
+
+- **Electron**: in the main process, before `app.ready`:
+  `crashReporter.start({ submitURL: '{{ENDPOINT}}/ingest/v1/minidump?key={{KEY}}', uploadToServer: true, globalExtra: { release: app.getVersion(), environment: 'production' } })`.
+- **Crashpad** (Chromium-based apps, Qt, C++): pass the URL as the handler's `url` and set
+  `release` (or `prod` + `ver`) and `environment` in the annotations.
+- **Breakpad** and other minidump writers: upload the dump as the `upload_file_minidump` part of a
+  `multipart/form-data` POST to the same URL.
+
+Upload Breakpad `.sym` files (from `dump_syms`) for each shipped binary alongside the dSYMs, so frames get names and the
+stack walk is exact. See `{{ENDPOINT}}/docs/attachments.md`.
+
 ## 4. Verify
 
 Build and launch the app, trigger a test error from a debug menu or a temporary button, then check
