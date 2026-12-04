@@ -28,6 +28,7 @@ const nav = [
   ['Anomalies and digests', 'anomalies'],
   ['User feedback', 'feedback'],
   ['Attachments and minidumps', 'attachments'],
+  ['Stored files and retention', 'storage'],
   ['OpenTelemetry', 'opentelemetry'],
   ['AI agents and MCP', 'ai-agents'],
   ['Privacy', 'privacy'],

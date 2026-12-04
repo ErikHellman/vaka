@@ -101,6 +101,8 @@ pub fn router() -> Router<AppState> {
             get(list_artifacts).post(upload_artifact).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
         )
         .route("/api/v1/projects/{p}/artifacts/{id}", delete(delete_artifact))
+        .route("/api/v1/projects/{p}/storage", get(storage_usage))
+        .route("/api/v1/projects/{p}/storage/cleanup", post(storage_cleanup))
         .route("/api/v1/projects/{p}/users/{user_id}", get(get_user).delete(erase_user))
         .route("/api/v1/projects/{p}/groups", get(list_groups))
         .route("/api/v1/projects/{p}/groups/{group_type}/{group_id}", get(get_group))
@@ -546,6 +548,8 @@ pub struct UpdateProject {
     pub scrub_fields: Option<String>,
     pub replay_enabled: Option<bool>,
     pub replay_retention_days: Option<i64>,
+    /// Partial file retention settings (debug files, attachments); write access is enough.
+    pub file_retention: Option<crate::storage::FilePolicyUpdate>,
 }
 
 /// Lower-cases and validates a project platform.
@@ -559,6 +563,7 @@ pub fn check_platform(platform: &str) -> QResult<String> {
 
 /// Name and platform can be changed by anyone with write access to the project (so a setup agent
 /// can fix a wrong platform); retention and scrubbing are instance settings and need an admin.
+/// File retention only deletes uploads that write access can already delete, so it needs write access.
 pub async fn update_project_inner(s: &AppState, p: &Principal, project: &str, req: UpdateProject) -> QResult<Value> {
     let proj = query::project_for(s, p, project).await?;
     let admin_only = req.retention_days.is_some()
@@ -578,6 +583,9 @@ pub async fn update_project_inner(s: &AppState, p: &Principal, project: &str, re
         if !(1..=365).contains(&d) {
             return Err(ApiError::bad("replay_retention_days must be between 1 and 365"));
         }
+    }
+    if let Some(fr) = &req.file_retention {
+        fr.validate().map_err(ApiError::bad)?;
     }
     let name = match req.name.as_deref().map(str::trim) {
         Some("") => return Err(ApiError::bad("project name cannot be empty")),
@@ -599,10 +607,16 @@ pub async fn update_project_inner(s: &AppState, p: &Principal, project: &str, re
     .bind(&proj.id)
     .execute(&s.db)
     .await?;
+    if let Some(fr) = &req.file_retention {
+        crate::storage::save_policy(s, &proj.id, fr).await?;
+    }
     crate::projects::invalidate_cache(s).await;
     let mut detail = platform.map(|pl| format!("platform={pl}")).unwrap_or_default();
     if let Some(on) = req.replay_enabled {
         detail = format!("{detail} replay_enabled={on}").trim().to_string();
+    }
+    if let Some(fr) = &req.file_retention {
+        detail = format!("{detail} file_retention={}", fr.summary()).trim().to_string();
     }
     crate::auth::audit(s, &p.label(), "update_project", &proj.id, &detail).await;
     let proj = query::project_for(s, p, &proj.id).await?;
@@ -1186,7 +1200,7 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
     let mut kind = String::new();
     let mut release = String::new();
     let mut name = String::new();
-    let mut saved: Option<(String, i64, TempFile)> = None;
+    let mut saved: Option<(String, i64, TempFile, String)> = None;
     let quota: i64 = std::env::var("VAKA_ARTIFACT_QUOTA_MB")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
@@ -1215,21 +1229,23 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
                     .await
                     .map_err(anyhow::Error::from)?;
                 let mut size = 0i64;
+                let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
                 while let Some(chunk) = field.chunk().await.map_err(|e| ApiError::bad(format!("upload interrupted: {e}")))? {
                     size += chunk.len() as i64;
+                    sha2::Digest::update(&mut hasher, &chunk);
                     if used + size > quota {
-                        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, format!("project artifact storage is over its quota of {} MB (VAKA_ARTIFACT_QUOTA_MB); delete old artifacts first", quota / 1_048_576)));
+                        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, format!("project artifact storage is over its quota of {} MB (VAKA_ARTIFACT_QUOTA_MB); delete old artifacts or lower its file_retention settings", quota / 1_048_576)));
                     }
                     f.write_all(&chunk).await.map_err(anyhow::Error::from)?;
                 }
                 f.flush().await.map_err(anyhow::Error::from)?;
-                saved = Some((path, size, guard));
+                saved = Some((path, size, guard, hex::encode(sha2::Digest::finalize(hasher))));
             }
             _ => {}
         }
     }
     // The guard deletes the file on every error return below; it is disarmed once stored.
-    let (path, size, mut guard) = saved.ok_or_else(|| ApiError::bad("missing `file` field"))?;
+    let (path, size, mut guard, sha256) = saved.ok_or_else(|| ApiError::bad("missing `file` field"))?;
     if !ARTIFACT_KINDS.contains(&kind.as_str()) {
         return Err(ApiError::bad(format!(
             "`kind` must be one of {} (send it before `file`)",
@@ -1242,7 +1258,27 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
         ));
     }
     let now = now_ms();
+    // Identical content uploaded before: an upload of the same file for the same release is a
+    // duplicate (nothing new is stored); for another release the new rows share the stored file.
+    let mut stored_path = path.clone();
+    let mut reused = false;
+    if crate::storage::load_policy(&s, &proj.id).await?.debug_dedupe {
+        if let Some(r) = sqlx::query("SELECT path FROM artifacts WHERE project_id = $1 AND kind = $2 AND sha256 = $3 ORDER BY created_at DESC LIMIT 1")
+            .bind(&proj.id)
+            .bind(&kind)
+            .bind(&sha256)
+            .fetch_optional(&s.db)
+            .await?
+        {
+            let existing = r.s("path");
+            if crate::s3::ensure_local(&s, &existing).await {
+                stored_path = existing;
+                reused = true;
+            }
+        }
+    }
     let mut created = Vec::new();
+    let mut duplicate = reused;
     match kind.as_str() {
         "native" => {
             let p2 = path.clone();
@@ -1259,10 +1295,24 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
                 return Err(ApiError::bad("no objects found in debug file"));
             }
             for (debug_id, arch, has_debug_info) in objects {
-                let id = new_id();
-                sqlx::query("INSERT INTO artifacts (id, project_id, release, kind, name, debug_id, path, size, created_at) VALUES ($1, $2, $3, 'native', $4, $5, $6, $7, $8)")
-                    .bind(&id).bind(&proj.id).bind(&release).bind(&name).bind(&debug_id).bind(&path).bind(size).bind(now)
-                    .execute(&s.db).await?;
+                let same = if reused {
+                    sqlx::query("SELECT id FROM artifacts WHERE project_id = $1 AND kind = 'native' AND release = $2 AND debug_id = $3 AND path = $4 ORDER BY created_at DESC LIMIT 1")
+                        .bind(&proj.id).bind(&release).bind(&debug_id).bind(&stored_path)
+                        .fetch_optional(&s.db).await?
+                } else {
+                    None
+                };
+                let id = match same {
+                    Some(r) => r.s("id"),
+                    None => {
+                        duplicate = false;
+                        let id = new_id();
+                        sqlx::query("INSERT INTO artifacts (id, project_id, release, kind, name, debug_id, path, size, created_at, sha256) VALUES ($1, $2, $3, 'native', $4, $5, $6, $7, $8, $9)")
+                            .bind(&id).bind(&proj.id).bind(&release).bind(&name).bind(&debug_id).bind(&stored_path).bind(size).bind(now).bind(&sha256)
+                            .execute(&s.db).await?;
+                        id
+                    }
+                };
                 created.push(json!({"id": id, "debug_id": debug_id, "arch": arch, "has_debug_info": has_debug_info}));
             }
         }
@@ -1280,30 +1330,50 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
                     return Err(ApiError::bad("file is not a valid ProGuard/R8 mapping"));
                 }
             }
-            let id = new_id();
-            sqlx::query("INSERT INTO artifacts (id, project_id, release, kind, name, debug_id, path, size, created_at) VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8)")
-                .bind(&id).bind(&proj.id).bind(&release).bind(&kind).bind(&name).bind(&path).bind(size).bind(now)
-                .execute(&s.db).await?;
+            let same = if reused {
+                // Only the newest row of a release and name is read, so an older identical row
+                // does not count: it would be shadowed by a different, newer upload.
+                sqlx::query("SELECT id, path FROM artifacts WHERE project_id = $1 AND kind = $2 AND release = $3 AND name = $4 ORDER BY created_at DESC LIMIT 1")
+                    .bind(&proj.id).bind(&kind).bind(&release).bind(&name)
+                    .fetch_optional(&s.db).await?
+                    .filter(|r| r.s("path") == stored_path)
+            } else {
+                None
+            };
+            let id = match same {
+                Some(r) => r.s("id"),
+                None => {
+                    duplicate = false;
+                    let id = new_id();
+                    sqlx::query("INSERT INTO artifacts (id, project_id, release, kind, name, debug_id, path, size, created_at, sha256) VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9)")
+                        .bind(&id).bind(&proj.id).bind(&release).bind(&kind).bind(&name).bind(&stored_path).bind(size).bind(now).bind(&sha256)
+                        .execute(&s.db).await?;
+                    id
+                }
+            };
             created.push(json!({"id": id, "name": name}));
         }
     }
-    if let Err(e) = crate::s3::store_artifact(&s, &path).await {
-        tracing::error!("storing debug file in S3 failed: {e:#}");
-        sqlx::query("DELETE FROM artifacts WHERE path = $1")
-            .bind(&path)
-            .execute(&s.db)
-            .await?;
-        return Err(ApiError(
-            StatusCode::BAD_GATEWAY,
-            "could not store the file in S3 storage; see the server log".into(),
-        ));
+    // When the content was already stored, the upload itself is not kept: the guard removes it.
+    if !reused {
+        if let Err(e) = crate::s3::store_artifact(&s, &path).await {
+            tracing::error!("storing debug file in S3 failed: {e:#}");
+            sqlx::query("DELETE FROM artifacts WHERE path = $1")
+                .bind(&path)
+                .execute(&s.db)
+                .await?;
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                "could not store the file in S3 storage; see the server log".into(),
+            ));
+        }
+        guard.0 = None;
     }
-    guard.0 = None;
     if !release.is_empty() {
         sqlx::query("INSERT INTO releases (project_id, version, created_at) VALUES ($1, $2, $3) ON CONFLICT (project_id, version) DO NOTHING")
             .bind(&proj.id).bind(&release).bind(now).execute(&s.db).await?;
     }
-    Ok((StatusCode::CREATED, Json(json!({"kind": kind, "release": release, "size": size, "artifacts": created}))))
+    Ok((StatusCode::CREATED, Json(json!({"kind": kind, "release": release, "size": size, "sha256": sha256, "deduplicated": reused, "duplicate": duplicate, "artifacts": created}))))
 }
 
 /// Removes an uploaded file when the upload fails part-way.
@@ -1326,16 +1396,47 @@ async fn delete_artifact(
     if !p.can_write(&proj.id) {
         return Err(ApiError::forbidden());
     }
-    let row = sqlx::query("SELECT path FROM artifacts WHERE id = $1 AND project_id = $2").bind(&id).bind(&proj.id).fetch_optional(&s.db).await?;
-    let Some(row) = row else { return Err(ApiError::not_found("artifact")) };
-    let path = row.s("path");
-    sqlx::query("DELETE FROM artifacts WHERE id = $1").bind(&id).execute(&s.db).await?;
-    let still_used = sqlx::query("SELECT COUNT(*) AS n FROM artifacts WHERE path = $1").bind(&path).fetch_one(&s.db).await?.i("n");
-    if still_used == 0 {
-        let _ = tokio::fs::remove_file(&path).await;
-        crate::s3::delete_artifact(&s, &path).await;
+    let row = sqlx::query("SELECT id FROM artifacts WHERE id = $1 AND project_id = $2").bind(&id).bind(&proj.id).fetch_optional(&s.db).await?;
+    if row.is_none() {
+        return Err(ApiError::not_found("artifact"));
     }
+    crate::storage::delete_debug_rows(&s, &proj.id, std::slice::from_ref(&id)).await?;
     Ok(Json(json!({"deleted": id})))
+}
+
+async fn storage_usage(State(s): State<AppState>, p: Principal, Path(project): Path<String>) -> J {
+    let proj = query::project_for(&s, &p, &project).await?;
+    Ok(Json(crate::storage::usage(&s, &proj).await?))
+}
+
+#[derive(Deserialize, Default)]
+pub struct CleanupBody {
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+pub async fn storage_cleanup_inner(s: &AppState, p: &Principal, project: &str, dry_run: bool) -> QResult<Value> {
+    let proj = query::project_for(s, p, project).await?;
+    if !p.can_write(&proj.id) {
+        return Err(ApiError::forbidden());
+    }
+    if crate::readonly::requested() && !dry_run {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "metadata database migration in progress".into()));
+    }
+    let report = crate::storage::cleanup_project(s, &proj, dry_run).await?;
+    if !dry_run {
+        let detail = format!(
+            "debug_uploads={} attachments={} orphans={}",
+            report.debug_files.uploads_deleted, report.attachments.files_deleted, report.orphaned_files.files_deleted
+        );
+        crate::auth::audit(s, &p.label(), "storage_cleanup", &proj.id, &detail).await;
+    }
+    Ok(json!(report))
+}
+
+async fn storage_cleanup(State(s): State<AppState>, p: Principal, Path(project): Path<String>, body: Option<Json<CleanupBody>>) -> J {
+    let dry_run = body.map(|b| b.0.dry_run).unwrap_or(false);
+    Ok(Json(storage_cleanup_inner(&s, &p, &project, dry_run).await?))
 }
 
 async fn erase_user(State(s): State<AppState>, p: Principal, Path((project, user_id)): Path<(String, String)>) -> J {

@@ -431,15 +431,25 @@ async fn delete_where(state: &AppState, cond: &str, binds: &[Bind]) -> anyhow::R
     }
     let rows = q.fetch_all(&state.db).await?;
     for r in &rows {
+        // Row first: if removing the file fails, the orphan sweep (storage.rs) removes it later.
+        sqlx::query("DELETE FROM event_attachments WHERE id = $1").bind(r.s("id")).execute(&state.db).await?;
         let path = r.s("path");
         let _ = tokio::fs::remove_file(&path).await;
         crate::s3::delete_artifact(state, &path).await;
         if let Some(dir) = std::path::Path::new(&path).parent() {
             let _ = tokio::fs::remove_dir(dir).await;
         }
-        sqlx::query("DELETE FROM event_attachments WHERE id = $1").bind(r.s("id")).execute(&state.db).await?;
     }
     Ok(rows.len() as u64)
+}
+
+/// Delete attachments by id (file retention).
+pub async fn delete_ids(state: &AppState, project_id: &str, ids: &[String]) -> anyhow::Result<u64> {
+    let mut n = 0;
+    for id in ids {
+        n += delete_where(state, "project_id = $1 AND id = $2", &[Bind::S(project_id.into()), Bind::S(id.clone())]).await?;
+    }
+    Ok(n)
 }
 
 pub async fn enforce_retention(state: &AppState, project: &ProjectInfo) -> anyhow::Result<u64> {

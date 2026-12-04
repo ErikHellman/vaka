@@ -22,7 +22,7 @@ Optional services are turned on with `COMPOSE_PROFILES` in `.env`:
 | --- | --- |
 | `COMPOSE_PROFILES=caddy` | Adds [Caddy](https://caddyserver.com) on ports 80 and 443 with an automatic Let's Encrypt certificate for `VAKA_DOMAIN` |
 | `COMPOSE_PROFILES=postgres` | Adds Postgres for metadata; also set `VAKA_DB_URL=postgres://vaka:<POSTGRES_PASSWORD>@postgres:5432/vaka` |
-| `VAKA_VERSION=0.6.0` | Pins the server image (default `latest`); `VAKA_IMAGE` changes the image itself |
+| `VAKA_VERSION=0.6.1` | Pins the server image (default `latest`); `VAKA_IMAGE` changes the image itself |
 | `VAKA_PORT=127.0.0.1:8080` | Host port for plain HTTP; bind it to localhost when a proxy sits in front |
 | `CLICKHOUSE_VERSION`, `POSTGRES_PASSWORD` | ClickHouse image tag and Postgres password |
 
@@ -37,7 +37,7 @@ CLICKHOUSE_PASSWORD=...            # openssl rand -hex 24
 COMPOSE_PROFILES=caddy,postgres
 VAKA_DOMAIN=vaka.example.com
 VAKA_PORT=127.0.0.1:8080
-VAKA_VERSION=0.6.0
+VAKA_VERSION=0.6.1
 POSTGRES_PASSWORD=...
 VAKA_DB_URL=postgres://vaka:...@postgres:5432/vaka
 ```
@@ -90,7 +90,7 @@ All settings are environment variables.
 | `VAKA_TRUSTED_PROXIES` | loopback and RFC 1918 / unique-local ranges (not CGNAT or link-local) | Comma-separated addresses or CIDRs whose `X-Forwarded-For` / `X-Real-IP` headers are believed (`none` for nobody). Requests from anywhere else are counted by their own address. Add your proxy's range when it reaches Vaka from a public address (e.g. Cloudflare in front of a public server), and the addresses of backends that forward their users' feedback |
 | `VAKA_INGEST_PER_PROJECT_MINUTE` / `VAKA_INGEST_PER_IP_MINUTE` | `120000` / `60000` | Ingest items accepted per project, and per project and client address, each minute (`0` = unlimited). Over the limit the batch gets 429 |
 | `VAKA_NEW_ISSUES_PER_HOUR` | `500` | New issues per project per hour; past it, new fingerprints are grouped into one "new issue overflow" issue (`0` = unlimited) |
-| `VAKA_ARTIFACT_QUOTA_MB` | `20480` | Debug-file storage per project (source maps, ProGuard mappings, native symbols) |
+| `VAKA_ARTIFACT_QUOTA_MB` | `20480` | Debug-file storage per project (source maps, ProGuard mappings, native symbols); uploads past it are rejected. Old files are deleted per project by [file retention](storage.md) |
 | `VAKA_SYMBOL_CACHE_MB` | `256` | Memory for parsed symbol files used during symbolication |
 | `VAKA_CH_MAX_EXECUTION_SECS` / `VAKA_CH_MAX_MEMORY_MB` | `60` / `4096` | Budget for each ClickHouse read (dashboards, API, MCP). Reads also run with `readonly=2` |
 | `VAKA_ALLOW_PRIVATE_ALERT_TARGETS` | `false` | Allow webhook and Slack alert targets on private, loopback or internal addresses. Off, Vaka refuses them and never follows redirects |

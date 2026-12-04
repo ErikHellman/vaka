@@ -126,13 +126,15 @@ Read (everything a read token can call):
 | `feedback_summary` | Feedback counts by sentiment, topic, release, flag variant, day, status, platform or source, with quotes |
 | `list_attachments` | Files uploaded with error events (logs, config) and minidumps, by event or issue ([attachments](attachments.md)) |
 | `get_attachment` | One attachment; text files inline (tail or head, up to 1 MB) |
+| `storage_usage` | Disk space used by debug files, attachments, feedback screenshots and replays, and what the next cleanup deletes |
 
 Write:
 
 | Tool | What it does |
 | --- | --- |
 | `create_project` | Create a project and its ingest key (all-project write token) |
-| `update_project` | Rename a project or change its platform (write token for the project) |
+| `update_project` | Rename a project, change its platform, or set `file_retention` for debug files and attachments (write token for the project) |
+| `cleanup_storage` | Apply file retention now; `dry_run` (default true) only reports ([stored files](storage.md)) |
 | `update_ai_settings` | Set model prices for cost; admins can turn prompt/completion capture on |
 | `create_flag` / `update_flag` / `delete_flag` | Create, roll out, kill or retarget a feature flag |
 | `create_experiment` | Save a flag + goal experiment |

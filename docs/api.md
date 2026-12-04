@@ -32,7 +32,7 @@ Errors are `{"error": "explanation"}` with a 4xx/5xx status. `401` means a missi
 | `GET /projects` | Projects you can access |
 | `POST /projects` | Create: `{"name", "platform", "slug"?}`. Platforms: javascript, android, ios, macos, linux, windows, rust, node, jvm, go, dotnet, python, other. Returns `ingest_key` and `install_instructions_url` |
 | `GET /projects/{p}` | One project |
-| `PATCH /projects/{p}` | `{"name"?, "platform"?, "retention_days"?, "scrub_enabled"?, "scrub_fields"?}`. `name` and `platform` need write access to the project; the others need an admin (`scrub_fields`: comma-separated extra keys) |
+| `PATCH /projects/{p}` | `{"name"?, "platform"?, "retention_days"?, "scrub_enabled"?, "scrub_fields"?, "file_retention"?}`. `name`, `platform` and `file_retention` need write access to the project; the others need an admin (`scrub_fields`: comma-separated extra keys; `file_retention`: see [stored files](storage.md)) |
 | `POST /projects/{p}/keys` | Create another ingest key |
 | `DELETE /projects/{p}/keys/{key}` | Revoke an ingest key |
 | `GET /projects/{p}/install/{platform}` | Install guide as Markdown with key and endpoint filled in (`javascript`, `android`, `ios`, `macos`, `linux`, `windows`, `rust`, `go`, `jvm`, `node`, `python`, `dotnet`, `http`) |
@@ -380,8 +380,11 @@ See [export](export.md). Write scope.
 | `GET /projects/{p}/artifacts` | Uploaded files (`release` filter) |
 | `POST /projects/{p}/artifacts` | Multipart, fields in this order: `kind` (sourcemap\|proguard\|native; dSYMs, ELF and PDB are `native`), `release` (required except for native, which is matched by debug id), `name` (for source maps: URL path of the minified file, e.g. `/assets/app.js`), then `file`. Max 1 GB |
 | `DELETE /projects/{p}/artifacts/{id}` | Delete |
+| `GET /projects/{p}/storage` | Stored files per kind (debug files, attachments, feedback, replays), `file_retention`, and `pending_cleanup` |
+| `POST /projects/{p}/storage/cleanup` | Apply `file_retention` now (`{"dry_run": true}` only reports; write access). Also runs hourly. See [stored files](storage.md) |
 
-The [CLI](cli.md) wraps these; prefer `vaka upload ...` in build scripts.
+The [CLI](cli.md) wraps these; prefer `vaka upload ...` in build scripts. Old releases' debug files
+are deleted automatically (by default all but the newest 10 releases); see [stored files](storage.md).
 
 ## Session replay
 

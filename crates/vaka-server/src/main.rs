@@ -60,6 +60,7 @@ mod scrub;
 mod secretbox;
 mod sms;
 mod state;
+mod storage;
 mod symbolicate;
 mod timeline;
 mod timeseries;

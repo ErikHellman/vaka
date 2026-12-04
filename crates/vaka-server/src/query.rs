@@ -51,6 +51,7 @@ pub async fn project_json(state: &AppState, proj: &ProjectInfo, include_keys: bo
         "replay_enabled": proj.replay_enabled,
         "replay_retention_days": proj.replay_retention_days,
     });
+    v["file_retention"] = json!(crate::storage::load_policy(state, &proj.id).await?);
     if include_keys {
         v["ingest_keys"] = json!(crate::projects::ingest_keys(state, &proj.id).await?);
     }

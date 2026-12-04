@@ -35,7 +35,7 @@ fn core_spec() -> Value {
         "paths": {
             "/api/v1/me": {"get": op("Who am I (token or user)", &[], None)},
             "/api/v1/projects": {"get": op("List projects", &[], None), "post": op("Create project", &[], Some("{name, platform, slug?}"))},
-            "/api/v1/projects/{p}": {"get": op("Get project", &[p], None), "patch": op("Update project settings (admin)", &[p], Some("{name?, retention_days?, scrub_enabled?, scrub_fields?, replay_enabled?, replay_retention_days?}"))},
+            "/api/v1/projects/{p}": {"get": op("Get project", &[p], None), "patch": op("Update project settings (admin)", &[p], Some("{name?, retention_days?, scrub_enabled?, scrub_fields?, replay_enabled?, replay_retention_days?, file_retention?}"))},
             "/api/v1/projects/{p}/keys": {"post": op("Create ingest key (admin)", &[p], None)},
             "/api/v1/projects/{p}/issues": {"get": op("List issues", &[p, ("status", "query", false), ("query", "query", false), ("release", "query", false), ("environment", "query", false), since, ("sort", "query", false), ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/events": {"get": op("Search error events", &[p, ("query", "query", false), ("level", "query", false), ("release", "query", false), ("environment", "query", false), ("user_id", "query", false), ("exception_type", "query", false), since, ("until", "query", false), ("limit", "query", false)], None)},
@@ -127,6 +127,8 @@ fn core_spec() -> Value {
             "/api/v1/projects/{p}/explain-spike": {"get": op("Explain an error spike", &[p, ("window", "query", false), ("baseline", "query", false)], None)},
             "/api/v1/projects/{p}/artifacts": {"get": op("List debug files", &[p, ("release", "query", false)], None), "post": {"summary": "Upload a debug file (multipart: kind, release, name, file)", "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sourcemap", "proguard", "native"]}, "release": {"type": "string"}, "name": {"type": "string"}, "file": {"type": "string", "format": "binary"}}}}}}, "responses": {"201": {"description": "Uploaded"}}}},
             "/api/v1/projects/{p}/artifacts/{id}": {"delete": op("Delete a debug file", &[p, id], None)},
+            "/api/v1/projects/{p}/storage": {"get": op("Stored files, file retention settings and pending cleanup", &[p], None)},
+            "/api/v1/projects/{p}/storage/cleanup": {"post": op("Apply file retention now", &[p], Some("{dry_run?}"))},
             "/api/v1/projects/{p}/users/{user_id}": {"get": op("One user's profile properties, activity summary, errors and groups", &[p, ("user_id", "path", true), since], None), "delete": op("GDPR: delete all data for a user id (events, errors, sessions, feedback, profile, identity links and merged anonymous events)", &[p, ("user_id", "path", true)], None)},
             "/api/v1/projects/{p}/install/{platform}": {"get": op("SDK install instructions (Markdown) with key filled in", &[p, ("platform", "path", true)], None)},
             "/api/v1/issues/{id}": {"get": op("Get issue with latest event and stats", &[id], None), "patch": op("Update issue", &[id], Some("{status?: open|resolved|ignored, resolved_in_release?, ignore_for?, assignee?}"))},

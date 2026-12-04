@@ -1137,14 +1137,7 @@ async fn delete_where(state: &AppState, cond: &str, binds: &[Bind]) -> anyhow::R
             .bind(id)
             .fetch_all(&state.db)
             .await?;
-        for f in files {
-            let path = f.s("path");
-            let _ = tokio::fs::remove_file(&path).await;
-            crate::s3::delete_artifact(state, &path).await;
-            if let Some(dir) = std::path::Path::new(&path).parent() {
-                let _ = tokio::fs::remove_dir(dir).await;
-            }
-        }
+        // Rows first: if removing a file fails, the orphan sweep (storage.rs) removes it later.
         sqlx::query("DELETE FROM feedback_attachments WHERE feedback_id = $1")
             .bind(id)
             .execute(&state.db)
@@ -1153,6 +1146,14 @@ async fn delete_where(state: &AppState, cond: &str, binds: &[Bind]) -> anyhow::R
             .bind(id)
             .execute(&state.db)
             .await?;
+        for f in files {
+            let path = f.s("path");
+            let _ = tokio::fs::remove_file(&path).await;
+            crate::s3::delete_artifact(state, &path).await;
+            if let Some(dir) = std::path::Path::new(&path).parent() {
+                let _ = tokio::fs::remove_dir(dir).await;
+            }
+        }
     }
     Ok(ids.len() as u64)
 }
