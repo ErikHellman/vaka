@@ -93,6 +93,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/feedback/summary", get(feedback_summary))
         .route("/api/v1/feedback/{id}", get(get_feedback).patch(update_feedback))
         .route("/api/v1/feedback/{id}/attachments/{n}", get(feedback_attachment))
+        .route("/api/v1/projects/{p}/attachments", get(list_attachments))
+        .route("/api/v1/attachments/{id}", get(get_attachment))
+        .route("/api/v1/attachments/{id}/download", get(download_attachment))
         .route("/api/v1/issues/{id}", get(get_issue).patch(update_issue))
         .route("/api/v1/issues/{id}/events", get(issue_events))
         .route("/api/v1/issues/{id}/comments", post(comment_issue))
@@ -132,6 +135,33 @@ async fn get_feedback(State(s): State<AppState>, p: Principal, Path(id): Path<St
 
 async fn update_feedback(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(u): Json<crate::feedback::Update>) -> J {
     Ok(Json(crate::feedback::update(&s, &p, &id, u).await?))
+}
+
+async fn list_attachments(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::attachments::ListParams>) -> J {
+    q.project = project;
+    Ok(Json(crate::attachments::list(&s, &p, q).await?))
+}
+
+async fn get_attachment(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Query(q): Query<crate::attachments::GetParams>) -> J {
+    Ok(Json(crate::attachments::get(&s, &p, &id, q).await?))
+}
+
+/// Raw bytes, always as a download (never rendered inline: the content is app-supplied).
+async fn download_attachment(State(s): State<AppState>, p: Principal, Path(id): Path<String>) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let (name, ct, bytes) = crate::attachments::download(&s, &p, &id).await?;
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, if ct.starts_with("text/") { "text/plain; charset=utf-8".to_string() } else { "application/octet-stream".to_string() }),
+            (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"")),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600".to_string()),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (axum::http::header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn feedback_attachment(State(s): State<AppState>, p: Principal, Path((id, n)): Path<(String, i64)>) -> Result<axum::response::Response, ApiError> {

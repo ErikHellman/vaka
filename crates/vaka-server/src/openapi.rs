@@ -118,6 +118,10 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/feedback/summary": {"get": op("Feedback counts by sentiment, topic, release, flag, day, status, platform or source with sample quotes", &[p, ("by", "query", false), ("flag", "query", false), since, ("include_closed", "query", false), ("limit", "query", false)], None)},
             "/api/v1/feedback/{id}": {"get": op("One feedback item (id or short id like WEB-F3) with context", &[id], None), "patch": op("Triage feedback", &[id], Some("{status?, assignee?, sentiment?, topics?, issue?}"))},
             "/api/v1/feedback/{id}/attachments/{n}": {"get": op("Screenshot bytes", &[id, ("n", "path", true)], None)},
+            "/ingest/v1/attachments": {"post": {"summary": "Upload files for an error event (ingest key): multipart/form-data with an `event_id` field (the error's UUID) and file parts (logs, config, small files; 10 MB each, 20 per event).", "security": [], "responses": {"202": {"description": "{event_id, attachments: [{id, name, size, content_type}]}"}, "413": {"description": "file too large"}, "429": {"description": "over the hourly attachment budget"}}}},
+            "/api/v1/projects/{p}/attachments": {"get": op("List event attachments and minidumps (newest first)", &[p, ("event_id", "query", false), ("issue", "query", false), ("kind", "query", false), ("limit", "query", false)], None)},
+            "/api/v1/attachments/{id}": {"get": op("Attachment metadata, with text content inline (head or tail)", &[id, ("max_bytes", "query", false), ("part", "query", false)], None)},
+            "/api/v1/attachments/{id}/download": {"get": op("Attachment bytes (as a download)", &[id], None)},
         }
     })
 }
