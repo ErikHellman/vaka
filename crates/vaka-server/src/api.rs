@@ -37,6 +37,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/ownership", get(get_ownership).put(put_ownership))
         .route("/api/v1/projects/{p}/ownership/apply", post(apply_ownership))
         .route("/api/v1/projects/{p}/code-mappings", get(get_code_mappings).put(put_code_mappings))
+        .route("/api/v1/projects/{p}/grouping", get(get_grouping).put(put_grouping))
+        .route("/api/v1/projects/{p}/grouping/preview", post(preview_grouping))
+        .route("/api/v1/issues/{id}/merge", post(merge_issues))
+        .route("/api/v1/issues/{id}/fingerprints", get(issue_fingerprints))
+        .route("/api/v1/issues/{id}/unmerge", post(unmerge_issue))
         .route("/api/v1/issues/{id}/fix-context", get(fix_context))
         .route("/api/v1/issues/{id}/precursors", get(issue_precursors))
         .route("/api/v1/projects/{p}/sessions/{session_id}/timeline", get(session_timeline))
@@ -348,6 +353,46 @@ struct OwnershipBody {
 
 async fn put_ownership(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(body): Json<OwnershipBody>) -> J {
     Ok(Json(crate::ownership::set_ownership(&s, &p, &project, &body.rules).await?))
+}
+
+async fn get_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>) -> J {
+    Ok(Json(crate::grouping_rules::get_rules(&s, &p, &project).await?))
+}
+
+async fn put_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(body): Json<OwnershipBody>) -> J {
+    Ok(Json(crate::grouping_rules::set_rules(&s, &p, &project, &body.rules).await?))
+}
+
+#[derive(Deserialize)]
+struct PreviewGroupingBody {
+    event_id: String,
+    rules: Option<String>,
+}
+
+async fn preview_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(b): Json<PreviewGroupingBody>) -> J {
+    Ok(Json(crate::grouping_rules::preview(&s, &p, &project, &b.event_id, b.rules.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct MergeBody {
+    issues: Vec<String>,
+}
+
+async fn merge_issues(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(b): Json<MergeBody>) -> J {
+    Ok(Json(crate::grouping_rules::merge(&s, &p, &id, &b.issues).await?))
+}
+
+async fn issue_fingerprints(State(s): State<AppState>, p: Principal, Path(id): Path<String>) -> J {
+    Ok(Json(crate::grouping_rules::fingerprints(&s, &p, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct UnmergeBody {
+    fingerprint: String,
+}
+
+async fn unmerge_issue(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(b): Json<UnmergeBody>) -> J {
+    Ok(Json(crate::grouping_rules::unmerge(&s, &p, &id, &b.fingerprint).await?))
 }
 
 #[derive(Deserialize)]

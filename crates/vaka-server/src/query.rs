@@ -57,7 +57,7 @@ pub async fn project_json(state: &AppState, proj: &ProjectInfo, include_keys: bo
 
 const ISSUE_COLS: &str = "i.id, i.short_id, i.project_id, i.fingerprint, i.title, i.culprit, i.level, i.platform, i.status, i.assignee_id, \
     i.first_seen, i.last_seen, i.times_seen, i.first_release, i.last_release, i.resolved_at, i.resolved_in_release, i.regressed_at, \
-    i.ignored_until, i.owners, p.slug AS project_slug, u.email AS assignee_email";
+    i.ignored_until, i.owners, p.slug AS project_slug, u.email AS assignee_email, mi.short_id AS merged_short_id";
 
 fn issue_json(state: &AppState, r: &sqlx::any::AnyRow) -> Value {
     let slug = r.s("project_slug");
@@ -83,12 +83,14 @@ fn issue_json(state: &AppState, r: &sqlx::any::AnyRow) -> Value {
         "resolved_in_release": r.os("resolved_in_release"),
         "regressed_at": iso_opt(r.oi("regressed_at")),
         "ignored_until": iso_opt(r.oi("ignored_until").filter(|v| *v > 0)),
+        "merged_into": r.oi("merged_short_id").map(|n| short_id(&slug, n)),
         "url": format!("{}/ui/projects/{}/issues/{}", state.config.public_url, slug, id),
     })
 }
 
 fn issue_select() -> String {
-    format!("SELECT {ISSUE_COLS} FROM issues i JOIN projects p ON p.id = i.project_id LEFT JOIN users u ON u.id = i.assignee_id")
+    format!("SELECT {ISSUE_COLS} FROM issues i JOIN projects p ON p.id = i.project_id LEFT JOIN users u ON u.id = i.assignee_id \
+         LEFT JOIN issues mi ON mi.id = i.merged_into")
 }
 
 /// Fetch one issue by id or short id ("WEB-12") without permission checks.
@@ -181,7 +183,7 @@ pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParam
     if status != "all" {
         sql.push_str(" AND i.status = $2");
     } else {
-        sql.push_str(" AND $2 = $2");
+        sql.push_str(" AND $2 = $2 AND i.status <> 'merged'");
     }
     let q = params.query.clone().unwrap_or_default();
     if !q.is_empty() {
@@ -471,6 +473,9 @@ pub async fn update_issue(state: &AppState, p: &Principal, id: &str, upd: IssueU
     let issue_id = issue["id"].as_str().unwrap_or("").to_string();
     if !p.can_write(issue["project_id"].as_str().unwrap_or("")) {
         return Err(ApiError::forbidden());
+    }
+    if upd.status.is_some() && issue["status"] == "merged" {
+        return Err(ApiError::bad(format!("this issue was merged into {}: change that issue, or unmerge first", issue["merged_into"].as_str().unwrap_or("another issue"))));
     }
     let now = now_ms();
     if let Some(status) = &upd.status {
