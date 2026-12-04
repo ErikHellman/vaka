@@ -305,6 +305,31 @@ CREATE TABLE IF NOT EXISTS monitor_checks (
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, monitor_id, timestamp)
 TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+CREATE TABLE IF NOT EXISTS perf_issue_occurrences (
+    project_id LowCardinality(String),
+    issue_id String,
+    fingerprint String,
+    detector LowCardinality(String),
+    timestamp DateTime64(3, 'UTC'),
+    trace_id String,
+    transaction String,
+    release String,
+    environment LowCardinality(String),
+    parent_span_id String,
+    span_ids Array(String),
+    offender String,
+    span_count UInt32,
+    total_ms Float64,
+    max_ms Float64,
+    savings_ms Float64,
+    weight UInt32,
+    evidence String,
+    retention_days UInt16
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, issue_id, timestamp)
+TTL toDateTime(timestamp) + toIntervalDay(retention_days);
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and

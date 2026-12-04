@@ -44,6 +44,7 @@ every 6 hours.
 | `has_screenshot` | `new_feedback`: `true` or `false` |
 | `monitors` | Monitor triggers: a monitor slug or a list of slugs |
 | `monitor_kind` | Monitor triggers: `heartbeat`, `http` or `tls` |
+| `issue_kind` | Issue triggers: `error` or `performance` (issues detected from spans, see [performance](performance.md)) |
 | `mention` | `github_issue` only: first line of the issue body, e.g. a mention that starts an agent |
 
 `environment`, `unhandled_only` and `tags` apply to triggers caused by an error event

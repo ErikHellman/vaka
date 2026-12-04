@@ -397,6 +397,46 @@ QS=$(curl -sf "${A[@]}" "$XP/queues?since=1h")
 [ "$(echo "$QS" | j '[(q["destination"], q["system"], q["published"], q["processed"], q["failed"], q["wait_avg_ms"]) for q in d["queues"]]')" = "[('emails', 'rabbitmq', 10, 10, 1, 300.0)]" ] || fail "queue stats: $QS"
 curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"db_queries\",\"arguments\":{\"project\":\"$XSLUG\",\"since\":\"1h\",\"sort\":\"per_trace\",\"limit\":1}}}" | j 'd["result"]["structuredContent"]["queries"][0]["calls_per_trace"]' | grep -qx 6.0 || fail mcp-db-queries
 
+# Automatic performance issues: the spans above plus N+1 API calls, a render-blocking script and main-thread I/O
+XMORE=$(python3 - <<'PY'
+import json, time
+now = int(time.time() * 1000) - 600_000
+items = [
+  {"type": "span", "trace_id": "f" * 32, "span_id": "p0", "name": "/shop", "op": "pageload", "transaction": "/shop", "start_timestamp": now, "duration_ms": 4000, "measurements": {"fcp": 3000}},
+  {"type": "span", "trace_id": "f" * 32, "span_id": "p1", "parent_span_id": "p0", "name": "https://cdn.example.com/app.3f9a1c2b.js", "op": "resource.script", "start_timestamp": now + 100,
+   "duration_ms": 1500, "attributes": {"resource.render_blocking_status": "blocking"}},
+  {"type": "span", "trace_id": "e" * 32, "span_id": "h0", "name": "GET /catalog", "op": "http.server", "start_timestamp": now, "duration_ms": 400},
+  {"type": "span", "trace_id": "d" * 32, "span_id": "m0", "name": "MainActivity", "op": "ui.load", "start_timestamp": now, "duration_ms": 300},
+  {"type": "span", "trace_id": "d" * 32, "span_id": "m1", "parent_span_id": "m0", "name": "read config.json", "op": "file.read", "start_timestamp": now + 10, "duration_ms": 40,
+   "attributes": {"thread.name": "main"}},
+]
+for n in range(6):
+    items.append({"type": "span", "trace_id": "e" * 32, "span_id": f"h{n + 1}", "parent_span_id": "h0", "name": f"GET https://api.products.example/v1/products/{n + 1}",
+                  "op": "http.client", "start_timestamp": now + 5 + n, "duration_ms": 50, "http": {"method": "GET", "status_code": 200}})
+print(json.dumps({"items": items}))
+PY
+)
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $XKEY" -H 'content-type: application/json' -d "$XMORE" >/dev/null || fail "perf issue spans"
+sleep 2
+DET=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$XSLUG/performance/issues/detect" -d '{"since":"1h"}')
+[ "$(echo "$DET" | j '(d["dry_run"], sorted(set(f["detector"] for f in d["findings"])), d["findings_total"])')" = "(True, ['consecutive_http', 'main_thread_io', 'n_plus_one_db', 'n_plus_one_http', 'render_blocking_asset', 'slow_db_query'], 26)" ] || fail "perf detect dry run: $DET"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$XSLUG/issues?since=1h&kind=performance" | j 'len(d["issues"])')" = "0" ] || fail "dry run created issues"
+DET=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$XSLUG/performance/issues/detect" -d '{"since":"1h","dry_run":false}')
+[ "$(echo "$DET" | j 'sorted((i["detector"], i["occurrences"], i["change"]) for i in d["issues"])')" = "[('consecutive_http', 10, 'new'), ('main_thread_io', 1, 'new'), ('n_plus_one_db', 10, 'new'), ('n_plus_one_http', 1, 'new'), ('render_blocking_asset', 1, 'new'), ('slow_db_query', 3, 'new')]" ] || fail "perf detect: $DET"
+# Scanning the same window again finds nothing new (each trace counts once per detector).
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$XSLUG/performance/issues/detect" -d '{"since":"1h","dry_run":false}' | j 'd["findings_total"]')" = "0" ] || fail "perf detect dedup"
+PIS=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$XSLUG/issues?since=1h&kind=performance&sort=events")
+[ "$(echo "$PIS" | j '[(i["kind"], i["events_in_window"], i["culprit"]) for i in d["issues"]][:2]')" = "[('performance', 10, 'GET /orders/:id'), ('performance', 10, 'GET /orders/:id')]" ] || fail "perf issue list: $PIS"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$XSLUG/issues?since=1h&kind=error" | j 'len(d["issues"])')" = "0" ] || fail "issue kind filter"
+N1=$(echo "$PIS" | j '[i["short_id"] for i in d["issues"] if i["title"].startswith("N+1 query")][0]')
+N1I=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$N1")
+[ "$(echo "$N1I" | j '(d["detector"], d["times_seen"], d["level"], d["offender"], len(d["latest_occurrence"]["spans"]), d["stats"]["occurrences"])')" = "('n_plus_one_db', 10, 'warning', 'SELECT * FROM items WHERE order_id = ? AND sku = ?', 6, 10)" ] || fail "perf issue: $N1I"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$N1/events?limit=3" | j 'len(d["occurrences"])')" = "3" ] || fail "perf issue occurrences"
+curl -sf "${A[@]}" "$VAKA/api/v1/issues/$N1/fix-context" | j '(d["detector"], d["suggested"]["commit_trailer"])' | grep -q "('n_plus_one_db', 'Fixes $N1')" || fail "perf fix context"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$XSLUG/issues?since=1h&kind=performance" | grep -q 'Render-blocking asset: https://cdn.example.com/app.\*.js' || fail "render-blocking asset title"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"detect_performance_issues\",\"arguments\":{\"project\":\"$XSLUG\"}}}" | j 'd["result"]["structuredContent"]["dry_run"]' | grep -qx True || fail mcp-detect-perf
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$XSLUG/issues?kind=bogus")" = 400 ] || fail "issue kind validation"
+
 # Time series (Grafana): minute buckets, zero fill, group_by
 TS="$VAKA/api/v1/projects/$SLUG"
 curl -sf "${A[@]}" "$VAKA/api/v1/me" | j '"errors_timeseries" in d["capabilities"]' | grep -q True || fail "me capabilities"

@@ -31,6 +31,7 @@ mod otel;
 mod otp;
 mod ownership;
 mod perf;
+mod perfissues;
 mod processor;
 mod product;
 mod projects;
@@ -137,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
     alerts::spawn_digest_scheduler(state.clone());
     alerts::spawn_delivery_worker(state.clone());
     monitors::spawn_scheduler(state.clone());
+    perfissues::spawn(state.clone());
     feedback::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());

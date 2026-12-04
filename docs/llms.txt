@@ -55,6 +55,9 @@ Source links need either `set-commits` (repository) or `set_code_mappings`; owne
 `get_trace` for where the time goes, and `compare_release_performance` between releases.
 For the backend's dependencies use `db_queries` (slow or repeated SQL), `http_dependencies` (third-party
 and internal APIs), `cache_stats` (hit rate) and `queue_stats` (failures, wait time).
+Performance issues (N+1 queries and API calls, slow queries, consecutive HTTP calls, render-blocking
+assets, main-thread I/O) are detected from spans automatically: `list_issues kind=performance`, then
+`get_fix_context` gives the offending spans and a suggested fix.
 
 For trends over time (when did it start, did the fix work, latency per hour) use `errors_timeseries`
 (`group_by=issue` or `release`), `performance_timeseries` and `sessions_timeseries` (crash-free rate per

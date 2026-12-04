@@ -689,6 +689,23 @@ function propagate(url: string): boolean {
   return targets.some((t) => (typeof t === 'string' ? url.indexOf(t) === 0 : t.test(url)));
 }
 
+type ResourceEntry = { name: string; initiatorType: string; startTime: number; responseEnd: number; duration: number; renderBlockingStatus?: string; encodedBodySize?: number };
+
+/** Render-blocking resources (Chromium's renderBlockingStatus) as span fields; URLs lose their query string. */
+export function _blockingResources(entries: ResourceEntry[]) {
+  return entries
+    .filter((r) => r.renderBlockingStatus === 'blocking' && r.duration >= 50)
+    .sort((a, b) => b.duration - a.duration)
+    .slice(0, 10)
+    .map((r) => {
+      const url = r.name.split(/[?#]/)[0];
+      const css = r.initiatorType === 'css' || /\.css$/i.test(url) || (r.initiatorType === 'link' && !/\.m?js$/i.test(url));
+      const attributes: Record<string, unknown> = { 'resource.render_blocking_status': 'blocking' };
+      if (r.encodedBodySize) attributes['http.response_content_length'] = r.encodedBodySize;
+      return { name: url, op: css ? 'resource.css' : 'resource.script', start: r.startTime, end: r.responseEnd, attributes };
+    });
+}
+
 function installTracing() {
   const path = location.pathname;
   trace = { id: hex(16), rootSpanId: hex(8), transaction: path };
@@ -706,7 +723,13 @@ function installTracing() {
       m.load = nav.loadEventEnd;
       if (nav.responseStart > 0) vitals.ttfb = Math.max(0, nav.responseStart);
     }
+    if (vitals.fcp) m.fcp = vitals.fcp;
     sendSpan({ trace_id: t.id, span_id: t.rootSpanId, name: path, op: 'pageload', transaction: path, start_timestamp: Math.round(origin), timestamp: Math.round(origin + end), measurements: m });
+    // Render-blocking scripts and stylesheets, so Vaka can flag the ones that delay first paint.
+    const resources = perf && perf.getEntriesByType ? (perf.getEntriesByType('resource') as unknown as ResourceEntry[]) : [];
+    for (const { start, end: done, ...r } of _blockingResources(resources)) {
+      sendSpan({ trace_id: t.id, span_id: hex(8), parent_span_id: t.rootSpanId, transaction: path, ...r, start_timestamp: Math.round(origin + start), timestamp: Math.round(origin + done) });
+    }
   };
   if (document.readyState === 'complete') setTimeout(sendPageload, 0);
   else window.addEventListener('load', () => setTimeout(sendPageload, 0), { once: true });

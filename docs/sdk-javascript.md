@@ -19,7 +19,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `captureErrors` | `true` | Uncaught errors and unhandled rejections |
 | `breadcrumbs` | `true` | Clicks, navigation, console warnings/errors, and fetch requests (`http` with method, URL, status and duration) |
 | `sessions` | `true` | A per-tab session id (in `sessionStorage`, rotated after 30 idle minutes) on every item, for session timelines. No cookies, nothing shared across tabs or sites |
-| `tracesSampleRate` | `0` | Fraction of page loads to trace: a `pageload` span, an `http.client` span per fetch and a `web.vitals` span (LCP, INP, CLS, FCP, TTFB) when the page is hidden. Errors on traced pages carry the trace id |
+| `tracesSampleRate` | `0` | Fraction of page loads to trace: a `pageload` span (with FCP), `resource.script` / `resource.css` spans for render-blocking files (Chromium), an `http.client` span per fetch and a `web.vitals` span (LCP, INP, CLS, FCP, TTFB) when the page is hidden. Errors on traced pages carry the trace id |
 | `tracePropagationTargets` | same origin | URL prefixes (or RegExps) whose fetches get a W3C `traceparent` header so your backend can continue the trace |
 | `flags` | `false` | Load feature flags on init (and after `identify`); their values are attached to every item |
 | `distinctId` | session id | Stable id for flag bucketing before `identify()` |

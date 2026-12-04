@@ -122,6 +122,7 @@ pub fn spec() -> Value {
     });
     if let Some(paths) = spec["paths"].as_object_mut() {
         paths.extend(crate::spaninsights::openapi_paths());
+        paths.extend([crate::perfissues::openapi_path()]);
     }
     spec
 }

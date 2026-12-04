@@ -59,6 +59,7 @@ Read (everything a read token can call):
 | `http_dependencies` | Outbound HTTP calls by host or route: volume, p95, failures |
 | `cache_stats` | Cache hit rate, read latency and item size by key pattern |
 | `queue_stats` | Queue throughput, processing time, failures and wait time by destination |
+| `detect_performance_issues` | Run the performance issue detectors now (dry run by default) |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
 | `get_code_mappings` | How stack paths map to repository paths |
 | `list_issue_events` | Recent individual events for an issue |
