@@ -13,6 +13,7 @@
 //!     vaka_sdk::capture_error(&e);
 //! }
 //! vaka_sdk::track("job_finished", &[("kind", "import")]);
+//! vaka_sdk::metrics::count("jobs.imported", 1.0, &[("kind", "import")]);
 //! // Dropping the guard ends the session and flushes queued data.
 //! ```
 //!
@@ -27,6 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod feedback;
+pub mod metrics;
 mod stack;
 #[cfg(feature = "tracing")]
 pub mod tracing_layer;
@@ -58,6 +60,8 @@ pub struct Config {
     pub in_app_include: Vec<String>,
     /// How often queued items are sent (default 5 s).
     pub flush_interval: Duration,
+    /// How often aggregated [custom metrics](metrics) are sent (default 10 s).
+    pub metrics_flush_interval: Duration,
     /// Print SDK diagnostics to stderr.
     pub debug: bool,
     /// Platform sent with every item, e.g. "ios", "android", "macos", "windows" or "linux"
@@ -81,6 +85,7 @@ impl Default for Config {
             sessions: true,
             in_app_include: Vec::new(),
             flush_interval: Duration::from_secs(5),
+            metrics_flush_interval: Duration::from_secs(10),
             debug: false,
             platform: None,
             os_version: None,
@@ -121,6 +126,7 @@ struct Client {
     worker: Mutex<Option<JoinHandle<()>>>,
     scope: Mutex<Scope>,
     session: Mutex<Option<Session>>,
+    metrics: Mutex<metrics::Aggregator>,
     agent: ureq::Agent,
 }
 
@@ -187,6 +193,7 @@ pub fn init(config: Config) -> Guard {
         worker: Mutex::new(worker),
         scope: Mutex::new(Scope::default()),
         session: Mutex::new(None),
+        metrics: Mutex::new(metrics::Aggregator::default()),
         agent,
     };
     if CLIENT.set(client).is_err() {
@@ -218,8 +225,18 @@ fn worker_loop(config: Config, agent: ureq::Agent, rx: Receiver<Msg>) {
     let mut queue: Vec<Value> = Vec::new();
     let mut last = Instant::now();
     let mut backoff = Duration::ZERO;
+    let mut last_metrics = Instant::now();
     loop {
-        let wait = config.flush_interval.saturating_sub(last.elapsed()).max(Duration::from_millis(10));
+        if last_metrics.elapsed() >= config.metrics_flush_interval {
+            // Drained items come back through the channel, so they are batched like any other item.
+            flush_metrics();
+            last_metrics = Instant::now();
+        }
+        let wait = config
+            .flush_interval
+            .saturating_sub(last.elapsed())
+            .min(config.metrics_flush_interval.saturating_sub(last_metrics.elapsed()))
+            .max(Duration::from_millis(10));
         match rx.recv_timeout(wait) {
             Ok(Msg::Item(v)) => {
                 let urgent = v["type"] == "error";
@@ -293,6 +310,7 @@ fn flush_queue(config: &Config, agent: &ureq::Agent, queue: &mut Vec<Value>, bac
 /// Send everything queued and wait (up to `timeout`) for it to finish.
 pub fn flush(timeout: Duration) -> bool {
     let Some(c) = client() else { return false };
+    flush_metrics();
     let (done_tx, done_rx) = mpsc::channel();
     if let Ok(tx) = c.tx.lock() {
         if tx.send(Msg::Flush(done_tx)).is_err() {
@@ -304,6 +322,7 @@ pub fn flush(timeout: Duration) -> bool {
 
 fn shutdown(timeout: Duration) {
     let Some(c) = client() else { return };
+    flush_metrics();
     end_session("exited");
     if let Ok(tx) = c.tx.lock() {
         let _ = tx.send(Msg::Shutdown);
@@ -349,6 +368,36 @@ fn device(c: &Client) -> Value {
         }
     }
     Value::Object(d)
+}
+
+pub(crate) fn record_metric(kind: metrics::Kind, name: &str, value: metrics::Sample<'_>, unit: Option<&str>, tags: &[(&str, &str)]) {
+    let Some(c) = client() else { return };
+    let Ok(mut agg) = c.metrics.lock() else { return };
+    if let Some(msg) = agg.add(kind, name, value, unit, tags) {
+        if c.config.debug {
+            eprintln!("[vaka] {msg}");
+        }
+    }
+}
+
+/// Move buffered metrics into the send queue (with release and environment, timestamp = now).
+fn flush_metrics() {
+    let Some(c) = client() else { return };
+    let items = {
+        let Ok(mut agg) = c.metrics.lock() else { return };
+        if agg.is_empty() {
+            return;
+        }
+        let mut common = Map::new();
+        if let Some(r) = &c.config.release {
+            common.insert("release".into(), json!(r));
+        }
+        common.insert("environment".into(), json!(c.config.environment));
+        agg.drain(&common, now_ms())
+    };
+    for item in items {
+        send(item);
+    }
 }
 
 fn session_id() -> Option<String> {

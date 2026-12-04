@@ -36,7 +36,7 @@ pub fn router() -> Router<AppState> {
         // OTLP/HTTP: set OTEL_EXPORTER_OTLP_ENDPOINT to <vaka>/ingest/otlp (the SDK appends /v1/traces).
         .route("/ingest/otlp/v1/traces", post(otlp_traces).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
         .route("/ingest/otlp/v1/logs", post(otlp_logs).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
-        .route("/ingest/otlp/v1/metrics", post(otlp_metrics))
+        .route("/ingest/otlp/v1/metrics", post(otlp_metrics).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
 }
 
 #[derive(Deserialize)]
@@ -814,15 +814,23 @@ async fn otlp_logs(
     Ok(otlp_reply(Signal::Logs, proto, 0, errors.first().map(String::as_str).unwrap_or("")))
 }
 
-/// Metrics are not stored; accept them so a Collector or SDK with all signals enabled does not retry.
-async fn otlp_metrics(State(state): State<AppState>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Result<Response, IngestError> {
-    authenticate(&state, &headers, &q).await?;
-    let proto = !headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").contains("json");
-    Ok(if proto {
-        (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/x-protobuf")], Vec::<u8>::new()).into_response()
-    } else {
-        (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/json")], "{}").into_response()
-    })
+/// OTLP metrics become custom metrics (see `metrics_otlp.rs`); summaries are reported as rejected.
+async fn otlp_metrics(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(q): Query<KeyQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, IngestError> {
+    use crate::otel::Signal;
+    let project = authenticate(&state, &headers, &q).await?;
+    let (req, proto) = otlp_decode(Signal::Metrics, &headers, &body)?;
+    let (items, skipped) = crate::metrics_otlp::metric_items(&project.id, &req, now_ms());
+    let ctx = otlp_ctx(&state, &headers, peer);
+    let (_, errors) = accept_chunks(&state, &project, &ctx, items).await?;
+    let rejected = errors.len() + skipped;
+    let msg = errors.first().cloned().unwrap_or_else(|| if skipped > 0 { "summary data points are not supported".into() } else { String::new() });
+    Ok(otlp_reply(Signal::Metrics, proto, rejected as i64, &msg))
 }
 
 pub async fn current_salt(state: &AppState) -> String {

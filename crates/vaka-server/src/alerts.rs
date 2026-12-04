@@ -26,6 +26,7 @@ pub const TRIGGERS: &[&str] = &[
     "ingest_spike",
     "ai_spend",
     "tool_error_rate",
+    "metric_threshold",
 ];
 pub const CHANNELS: &[&str] = &["webhook", "slack", "email", "sms", "github_dispatch", "github_issue"];
 const SPIKE_COOLDOWN_MS: i64 = 6 * 3_600_000;
@@ -83,7 +84,7 @@ pub fn rule_from_row(r: &sqlx::any::AnyRow) -> Rule {
 
 pub const RULE_COLS: &str = "id, project_id, name, trigger, channel, target, secret, threshold, enabled, filters, max_per_hour, schedule, created_at";
 
-pub const FILTER_KEYS: &[&str] = &["environment", "min_level", "release", "owner", "unhandled_only", "tags", "mention", "sentiment", "topic", "linked_to_issue", "has_screenshot", "monitors", "monitor_kind", "unit", "tool", "min_calls", "issue_kind"];
+pub const FILTER_KEYS: &[&str] = &["environment", "min_level", "release", "owner", "unhandled_only", "tags", "mention", "sentiment", "topic", "linked_to_issue", "has_screenshot", "monitors", "monitor_kind", "unit", "tool", "min_calls", "metric", "aggregate", "op", "value", "window", "kind", "issue_kind"];
 
 /// Check rule filters; returns a description of the problem for invalid filters.
 pub fn validate_filters(f: &Value) -> Result<(), String> {
@@ -122,7 +123,8 @@ pub fn validate_filters(f: &Value) -> Result<(), String> {
             }
             "min_calls" if !v.as_i64().is_some_and(|n| n >= 1) => return Err("min_calls must be a positive integer".into()),
             "unit" if !matches!(v.as_str(), Some("usd" | "tokens")) => return Err("unit must be usd or tokens".into()),
-            "unhandled_only" | "tags" | "min_level" | "linked_to_issue" | "has_screenshot" | "min_calls" => {}
+            "value" if !v.is_number() => return Err("value must be a number".into()),
+            "unhandled_only" | "tags" | "min_level" | "linked_to_issue" | "has_screenshot" | "min_calls" | "value" => {}
             _ if !v.is_string() => return Err(format!("{k} must be a string")),
             _ => {}
         }
@@ -569,6 +571,7 @@ pub fn subject_of(trigger: &str) -> &'static str {
         "digest" => "digest",
         "release_created" => "release",
         "ingest_spike" => "ingest",
+        "metric_threshold" => "metric",
         _ => "issue",
     }
 }
@@ -674,6 +677,17 @@ async fn send(state: &AppState, rule: &Rule, secret: &str, trigger: &str, issue_
             let text = format!("{}\n\n{}\n", monitor_text(t, payload), payload["url"].as_str().unwrap_or(""));
             resend(state, key, &rule.target, &format!("[Vaka] {}", monitor_text(t, payload)), &text).await
         }
+        ("github_issue", "metric_threshold") => Err(anyhow::anyhow!("the github_issue channel does not support metric alerts; use github_dispatch or a webhook")),
+        ("slack", "metric_threshold") => {
+            let text = format!("{} {}", slack_escape(&crate::metric_alerts::text(payload)), payload["url"].as_str().unwrap_or(""));
+            send_slack(state, &rule.target, &json!({"text": text, "unfurl_links": false})).await
+        }
+        ("email", "metric_threshold") => {
+            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
+            let line = crate::metric_alerts::text(payload);
+            let text = format!("{line}\n\n{}\n", payload["url"].as_str().unwrap_or(""));
+            resend(state, key, &rule.target, &format!("[Vaka] {line}"), &text).await
+        }
         ("github_issue", t) if crate::agents::is_alert_trigger(t) => Err(anyhow::anyhow!("the github_issue channel does not support {t}; use github_dispatch or a webhook")),
         ("slack", t) if crate::agents::is_alert_trigger(t) => {
             send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&crate::agents::alert_text(t, payload)), payload["api_url"].as_str().unwrap_or("")), "unfurl_links": false})).await
@@ -725,6 +739,9 @@ pub fn spawn_delivery_worker(state: AppState) {
             if n % 2 == 0 {
                 if let Err(e) = check_thresholds(&state).await {
                     tracing::warn!("threshold alerts failed: {e:#}");
+                }
+                if let Err(e) = crate::metric_alerts::check(&state).await {
+                    tracing::warn!("metric alerts failed: {e:#}");
                 }
             }
             if n % 10 == 3 {
@@ -1637,6 +1654,11 @@ pub async fn test_rule(state: &AppState, rule_id: &str) -> anyhow::Result<String
         if !sent.is_empty() {
             return Ok(sent.join("; "));
         }
+    }
+    if rule.trigger == crate::metric_alerts::TRIGGER {
+        // The real reading when the metric exists, so a test shows what the rule would see now.
+        let payload = crate::metric_alerts::current(state, &rule).await.unwrap_or_else(|| crate::metric_alerts::test_payload(state, &rule));
+        return send(state, &rule, &crate::secretbox::open(&row.s("secret"))?, &rule.trigger, "", &payload, &format!("test-{}", new_id())).await;
     }
     if is_monitor_trigger(&rule.trigger) {
         let payload = json!({

@@ -47,11 +47,33 @@ All methods are no-ops before `init` and safe from any thread. Java callers use 
 | `anrTimeoutMillis` | 5 000 | main thread blocked this long counts as an ANR (min 1 000) |
 | `sessionTracking` | `true` | |
 | `flushIntervalMillis` / `maxBatchSize` | 10 000 / 50 | |
+| `metricsFlushIntervalMillis` | 10 000 | how often aggregated custom metrics are sent |
 | `maxQueueSize` | 1000 | oldest items dropped beyond this |
 | `sessionTimeoutMillis` | 30 000 | background time that ends a session |
 | `tags` | empty | tags on every error |
 | `enabled` | `true` | `false` makes the SDK a no-op |
 | `debug` | `false` | log to Logcat, tag `Vaka` |
+
+## Custom metrics
+
+Counters, gauges, distributions and sets, aggregated in memory per name, unit and tags and sent
+as `metric` items every `metricsFlushIntervalMillis` (10 s), on `Vaka.flush()` and when the app
+goes to the background:
+
+```kotlin
+Vaka.metrics.count("checkout.completed", tags = mapOf("plan" to "pro"))   // adds 1 by default
+Vaka.metrics.gauge("cache.size", cache.size.toDouble(), unit = "byte")
+Vaka.metrics.distribution("image.decode", 12.5, unit = "millisecond")
+Vaka.metrics.set("active.accounts", accountId)                            // unique members
+val feed = Vaka.metrics.timing("feed.load") { repository.loadFeed() }     // ms, unit "millisecond"
+```
+
+From Java: `Vaka.getMetrics().count("checkout.completed")`, and `timeCallable(name, tags, callable)`
+instead of the inline `timing`. Names are 1 to 200 letters, digits and `_ . - / :`; invalid names
+are dropped. Keep tag values low-cardinality (no user ids or raw URLs); at most 2000 series are
+buffered between sends. Distributions keep up to 1000 samples per series (reservoir sampled) with
+exact count/sum/min/max. Metrics live in memory only: what was not sent when the process dies is
+lost. See [custom metrics](metrics.md).
 
 ## Behaviour
 

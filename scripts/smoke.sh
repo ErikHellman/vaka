@@ -836,6 +836,22 @@ MQ=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=checkou
 MM=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
 curl -sf "${MM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_metrics\",\"arguments\":{\"project\":\"$MSLUG\",\"name\":\"checkout.completed\",\"since\":\"1h\"}}}" | j 'sorted(v["value"] for v in d["result"]["structuredContent"]["metrics"][0]["tag_values"]["region"])' | grep -qx "\['eu', 'us'\]" || fail "mcp list_metrics"
 curl -sf "${MM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"query_metric\",\"arguments\":{\"project\":\"$MSLUG\",\"name\":\"checkout.completed\",\"tags\":{\"region\":\"eu\"},\"since\":\"1h\"}}}" | j 'd["result"]["structuredContent"]["total"]["value"]' | grep -qx 5 || fail "mcp query_metric"
+# OTLP metrics: a delta counter and a delta histogram become custom metrics; summaries are rejected.
+NS=$(python3 -c 'import time; print(time.time_ns())')
+OM=$(curl -sf -X POST "$VAKA/ingest/otlp/v1/metrics" -H "x-vaka-key: $MKEY" -H 'content-type: application/json' -d "{\"resourceMetrics\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"worker\"}}]},\"scopeMetrics\":[{\"metrics\":[
+ {\"name\":\"otel.jobs\",\"unit\":\"{job}\",\"sum\":{\"aggregationTemporality\":1,\"isMonotonic\":true,\"dataPoints\":[{\"asInt\":\"4\",\"timeUnixNano\":\"$NS\",\"attributes\":[{\"key\":\"queue\",\"value\":{\"stringValue\":\"mail\"}}]}]}},
+ {\"name\":\"otel.duration\",\"unit\":\"s\",\"histogram\":{\"aggregationTemporality\":1,\"dataPoints\":[{\"count\":\"10\",\"sum\":3.0,\"min\":0.01,\"max\":2.0,\"bucketCounts\":[\"5\",\"4\",\"1\"],\"explicitBounds\":[0.1,1.0],\"timeUnixNano\":\"$NS\"}]}},
+ {\"name\":\"otel.legacy\",\"summary\":{\"dataPoints\":[{\"count\":\"1\",\"sum\":1.0}]}}]}]}]}")
+[ "$(echo "$OM" | j 'd["partialSuccess"]["rejectedDataPoints"]')" = "1" ] || fail "otlp metrics: $OM"
+for i in $(seq 1 30); do curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics?since=1h&query=otel." | j 'len(d["metrics"])' | grep -qx 2 && break; sleep 1; done
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=otel.jobs&since=1h&group_by=service" | j '(d["total"]["value"], d["groups"][0]["key"], d["metric"]["unit"])')" = "(4, 'worker', 'none')" ] || fail "otlp counter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=otel.duration&since=1h&aggregate=p50" | j '(d["metric"]["unit"], d["total"]["count"], 0 < d["total"]["value"] < 1)')" = "('second', 10, True)" ] || fail "otlp histogram"
+# metric_threshold alerts: the test endpoint sends the current reading
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$MSLUG\",\"trigger\":\"metric_threshold\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/metric\",\"filters\":{\"value\":3}}")" = 400 ] || fail "metric rule validation"
+MRULE=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$MSLUG\",\"trigger\":\"metric_threshold\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/metric\",\"filters\":{\"metric\":\"checkout.completed\",\"value\":3,\"window\":\"1h\",\"tags\":{\"region\":\"eu\"}}}" | j 'd["id"]')
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules/$MRULE/test" >/dev/null || fail "metric rule test"
+for i in $(seq 1 10); do grep -q '^/metric metric_threshold ' "$HOOKS" && break; sleep 0.5; done
+grep '^/metric metric_threshold ' "$HOOKS" | grep '"status":"firing"' | grep -q '"value":5' || fail "metric alert: $(grep '^/metric' "$HOOKS")"
 echo "metrics ok"
 # Web autocapture: rage and dead clicks are stored as type autocapture and grouped by page and
 # selector; an error in the same session right after the clicks is linked.

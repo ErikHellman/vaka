@@ -55,10 +55,13 @@ public sealed class VakaOptions
     /// <summary>How often queued items are sent. Errors are sent at once. Default 5 seconds.</summary>
     public TimeSpan FlushInterval { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>How often aggregated <see cref="VakaSdk.Metrics"/> are sent. Default 10 seconds.</summary>
+    public TimeSpan MetricsFlushInterval { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>How long <see cref="VakaSdk.Close"/> and fatal crashes wait for queued data to be sent. Default 2 seconds.</summary>
     public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(2);
 
-    /// <summary>Called with each item (error, event or session) before it is queued. Return <c>null</c> to drop it.</summary>
+    /// <summary>Called with each item (error, event, session or metric) before it is queued. Return <c>null</c> to drop it.</summary>
     public Func<Dictionary<string, object?>, Dictionary<string, object?>?>? BeforeSend { get; set; }
 
     /// <summary>Write SDK diagnostics to stderr. Default <c>$VAKA_DEBUG</c> is set.</summary>

@@ -30,6 +30,7 @@ public final class VakaOptions {
     final boolean registerGlobalOpenTelemetry;
     final double tracesSampleRate;
     final Duration flushInterval;
+    final Duration metricsFlushInterval;
     final int maxQueueSize;
     final Duration flagsCacheTtl;
     final boolean shutdownHook;
@@ -52,6 +53,7 @@ public final class VakaOptions {
         registerGlobalOpenTelemetry = b.registerGlobalOpenTelemetry;
         tracesSampleRate = b.tracesSampleRate;
         flushInterval = b.flushInterval;
+        metricsFlushInterval = b.metricsFlushInterval;
         maxQueueSize = b.maxQueueSize;
         flagsCacheTtl = b.flagsCacheTtl;
         shutdownHook = b.shutdownHook;
@@ -98,6 +100,7 @@ public final class VakaOptions {
         private boolean registerGlobalOpenTelemetry = true;
         private double tracesSampleRate = 1.0;
         private Duration flushInterval = Duration.ofSeconds(5);
+        private Duration metricsFlushInterval = Duration.ofSeconds(10);
         private int maxQueueSize = 1000;
         private Duration flagsCacheTtl = Duration.ofSeconds(30);
         private boolean shutdownHook = true;
@@ -156,6 +159,9 @@ public final class VakaOptions {
 
         /** How often queued errors, events and sessions are sent (default 5 s). */
         public Builder flushInterval(Duration interval) { flushInterval = Objects.requireNonNull(interval); return this; }
+
+        /** How often aggregated custom {@link Metrics} are sent (default 10 s). */
+        public Builder metricsFlushInterval(Duration interval) { metricsFlushInterval = Objects.requireNonNull(interval); return this; }
 
         /** Items kept in memory while the server is unreachable; the oldest are dropped (default 1000). */
         public Builder maxQueueSize(int size) { maxQueueSize = Math.max(1, size); return this; }

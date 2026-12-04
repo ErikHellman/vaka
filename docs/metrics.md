@@ -97,6 +97,16 @@ curl -H "Authorization: Bearer $VAKA_TOKEN" \
   "{{ENDPOINT}}/api/v1/projects/shop/metrics/query?name=db.query.duration&aggregate=p95&since=6h&interval=5m&group_by=table"
 ```
 
+## OpenTelemetry
+
+OTLP metrics sent to `{{ENDPOINT}}/ingest/otlp/v1/metrics` are stored the same way; see
+[opentelemetry.md](opentelemetry.md#metrics) for the mapping.
+
+## Alerts
+
+A `metric_threshold` [alert rule](alerts.md) fires when a metric's aggregate over a window crosses
+a value, for example more than 10 failed checkouts in 5 minutes, and again when it recovers.
+
 ## Privacy and retention
 
 Metrics follow the project's retention. They carry no user ids, and set members are stored only as

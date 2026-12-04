@@ -25,7 +25,7 @@ use std::time::Duration;
 pub const KINDS: &[&str] = &["counter", "gauge", "distribution", "set"];
 /// Distribution values kept per stored row (per series and minute and flush).
 pub const MAX_SAMPLES: usize = 1000;
-const MAX_TAGS: usize = 20;
+pub const MAX_TAGS: usize = 20;
 const MAX_VALUES_PER_ITEM: usize = 1000;
 const MAX_TRACE_IDS: usize = 5;
 /// Rows held in memory before new points are refused (they are flushed every few seconds).

@@ -33,6 +33,7 @@ from ._api import (
 )
 from ._client import Client, Options, Scope, current_scope, isolation_scope
 from ._version import __version__
+from . import metrics
 from .feedback import FeedbackError, FeedbackResult
 from .flags import Flags
 
@@ -67,4 +68,5 @@ __all__ = [
     "Options",
     "Scope",
     "Flags",
+    "metrics",
 ]

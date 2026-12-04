@@ -11,8 +11,10 @@
  */
 import { parseStack, Frame } from './stack';
 import { installAutocapture, AutocaptureOptions } from './autocapture';
+import { MetricsAggregator, type MetricOptions } from './metrics';
 
-export type { Frame, AutocaptureOptions };
+export type { Frame, AutocaptureOptions, MetricOptions };
+export type { MetricTags } from './metrics';
 export type Level = 'fatal' | 'error' | 'warning' | 'info';
 export type Props = Record<string, string | number | boolean | null | undefined>;
 
@@ -67,6 +69,8 @@ export interface Options {
   ignoreLocalhost?: boolean;
   /** Modify or drop (return null) an item before it is sent. */
   beforeSend?: (item: Item) => Item | null;
+  /** How often aggregated custom metrics are sent (default 10000 ms). They are also sent on flush() and when the page is hidden. */
+  metricsFlushIntervalMs?: number;
   /** Log SDK activity to the console. */
   debug?: boolean;
 }
@@ -80,7 +84,7 @@ export interface Breadcrumb {
 }
 
 export interface Item {
-  type: 'error' | 'event' | 'session' | 'span';
+  type: 'error' | 'event' | 'session' | 'span' | 'metric';
   [k: string]: unknown;
 }
 
@@ -109,6 +113,8 @@ let backoffUntil = 0;
 let disabled = false;
 let lastEvent: string | undefined;
 let unhandledListeners: ((eventId: string, error: unknown) => void)[] = [];
+let aggregator: MetricsAggregator | undefined;
+let metricsTimer: ReturnType<typeof setInterval> | undefined;
 
 function log(...a: unknown[]) {
   if (opts && opts.debug && typeof console !== 'undefined') console.log('[vaka]', ...a);
@@ -133,9 +139,12 @@ export function init(options: Options): void {
     if (typeof console !== 'undefined') console.warn('[vaka] init needs { key, endpoint }');
     return;
   }
-  opts = { autoPageviews: true, captureErrors: true, breadcrumbs: true, errorSampleRate: 1, environment: 'production', ...options };
+  opts = { autoPageviews: true, captureErrors: true, breadcrumbs: true, errorSampleRate: 1, environment: 'production', metricsFlushIntervalMs: 10000, ...options };
   opts.endpoint = opts.endpoint.replace(/\/+$/, '');
   started = true;
+  aggregator = new MetricsAggregator(log);
+  metricsTimer = setInterval(flushMetrics, opts.metricsFlushIntervalMs!);
+  (metricsTimer as { unref?: () => void }).unref?.();
   if (!hasWindow) return;
   if (opts.ignoreLocalhost && /^(localhost|127\.|\[::1\])/.test(location.hostname)) {
     disabled = true;
@@ -324,6 +333,7 @@ export function captureMessage(message: string, level: Level = 'info'): string |
 
 /** Send everything queued now. Returns when the request finished. */
 export function flush(useBeacon = false): Promise<void> {
+  flushMetrics();
   if (timer) {
     clearTimeout(timer);
     timer = undefined;
@@ -782,6 +792,56 @@ function installTracing() {
   window.addEventListener('pagehide', sendVitals);
 }
 
+// ---------------------------------------------------------------------------
+// Custom metrics
+// ---------------------------------------------------------------------------
+
+function record(kind: 'counter' | 'gauge' | 'distribution' | 'set', name: string, value: number | string, o?: MetricOptions): void {
+  if (!started || disabled || !aggregator) return;
+  aggregator.add(kind, name, value, o, traceId());
+}
+
+function flushMetrics(): void {
+  if (!started || disabled || !aggregator || !aggregator.size) return;
+  for (const item of aggregator.drain({ release: opts.release, environment: opts.environment })) enqueue(item as Item);
+}
+
+const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+
+/**
+ * Custom metrics, aggregated in memory and sent every 10 s, on flush() and when the page is hidden:
+ * `metrics.count('checkout.completed', 1, { tags: { region: 'eu' } })`,
+ * `metrics.gauge('cart.items', 3)`, `metrics.distribution('search.latency', 120, { unit: 'millisecond' })`,
+ * `metrics.set('active.accounts', accountId)`. See docs/metrics.md.
+ */
+export const metrics = {
+  /** Add `value` (default 1) to a counter. */
+  count(name: string, value = 1, o?: MetricOptions): void {
+    record('counter', name, value, o);
+  },
+  /** Record the current value of something (items in cart, open dialogs, memory). */
+  gauge(name: string, value: number, o?: MetricOptions): void {
+    record('gauge', name, value, o);
+  },
+  /** Record one sample of a distribution (latency, size); percentiles are computed server-side. */
+  distribution(name: string, value: number, o?: MetricOptions): void {
+    record('distribution', name, value, o);
+  },
+  /** Count unique members (account ids, tenants). Members are hashed by Vaka, never stored. */
+  set(name: string, value: string | number, o?: MetricOptions): void {
+    record('set', name, value, o);
+  },
+  /** Run `fn` and record its duration in milliseconds as a distribution (also when it throws). */
+  async timing<T>(name: string, fn: () => T | Promise<T>, o?: Omit<MetricOptions, 'unit'>): Promise<T> {
+    const t0 = perfNow();
+    try {
+      return await fn();
+    } finally {
+      record('distribution', name, perfNow() - t0, { ...o, unit: 'millisecond' });
+    }
+  },
+};
+
 /** Whether init() ran and the SDK is sending (false on ignored localhost or a rejected key). */
 type Hook<T> = ((v: T) => void)[];
 const hooks = { crumb: [] as Hook<Breadcrumb>, error: [] as Hook<{ eventId: string; error: unknown; handled: boolean }> };
@@ -836,6 +896,9 @@ export function _reset(): void {
   backoffUntil = 0;
   if (stopAutocapture) stopAutocapture();
   stopAutocapture = undefined;
+  if (metricsTimer) clearInterval(metricsTimer);
+  metricsTimer = undefined;
+  aggregator = undefined;
   if (timer) clearTimeout(timer);
   timer = undefined;
   origFetch = typeof fetch !== 'undefined' ? fetch.bind(globalThis) : origFetch;

@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { init, flush, metrics, _reset } from '../dist/vaka.mjs';
+
+test('metrics: aggregated per series and sent as metric items on flush', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, req) => {
+    calls.push(JSON.parse(req.body));
+    return { status: 202 };
+  };
+  _reset();
+  metrics.count('before.init');
+  init({ key: 'vk_test', endpoint: 'https://vaka.example.com', release: '1.2.3', environment: 'test', metricsFlushIntervalMs: 60000 });
+  metrics.count('checkout.completed', 1, { tags: { region: 'eu' } });
+  metrics.count('checkout.completed', 2, { tags: { region: 'eu' } });
+  metrics.count('checkout.completed', 1, { tags: { region: 'us' } });
+  for (const v of [10, 20, 30]) metrics.distribution('db.query', v, { unit: 'millisecond' });
+  metrics.gauge('queue.depth', 5);
+  metrics.gauge('queue.depth', 3);
+  metrics.set('active.accounts', 'a');
+  metrics.set('active.accounts', 'a');
+  metrics.set('active.accounts', 'b');
+  metrics.count('bad name!');
+  assert.equal(await metrics.timing('job.run', async () => 7), 7);
+  await flush();
+  const m = calls.flatMap((c) => c.items).filter((i) => i.type === 'metric');
+  const by = (name, tag) => m.filter((i) => i.name === name && (!tag || i.tags?.region === tag));
+  assert.equal(by('checkout.completed', 'eu')[0].value, 3);
+  assert.equal(by('checkout.completed', 'us')[0].value, 1);
+  assert.equal(by('checkout.completed', 'eu')[0].kind, 'counter');
+  const d = by('db.query')[0];
+  assert.deepEqual([d.kind, d.unit, d.count, d.sum, d.min, d.max, d.values], ['distribution', 'millisecond', 3, 60, 10, 30, [10, 20, 30]]);
+  const g = by('queue.depth')[0];
+  assert.deepEqual([g.kind, g.value, g.count, g.sum, g.min, g.max], ['gauge', 3, 2, 8, 3, 5]);
+  assert.deepEqual(by('active.accounts')[0].values.sort(), ['a', 'b']);
+  assert.equal(by('job.run')[0].unit, 'millisecond');
+  assert.equal(by('job.run')[0].kind, 'distribution');
+  assert.equal(by('bad name!').length, 0);
+  assert.equal(by('before.init').length, 0);
+  assert.equal(d.release, '1.2.3');
+  assert.equal(d.environment, 'test');
+  assert.ok(!('trace_id' in d));
+  assert.ok(!('unit' in g) && !('tags' in g));
+  _reset();
+});

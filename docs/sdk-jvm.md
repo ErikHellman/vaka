@@ -52,6 +52,7 @@ Kotlin uses the same calls (`Vaka.track("signup", mapOf("plan" to "pro"))`).
 | `registerGlobalOpenTelemetry` | `true` | register it as `GlobalOpenTelemetry` |
 | `tracesSampleRate` | `1.0` | share of new traces recorded (parent-based) |
 | `flushInterval` | 5 s | how often errors, events and sessions are sent |
+| `metricsFlushInterval` | 10 s | how often aggregated custom metrics are sent |
 | `maxQueueSize` | 1000 | items kept while the server is unreachable; oldest dropped |
 | `flagsCacheTtl` | 30 s | evaluated flags are reused per identity for this long |
 | `shutdownHook` | `true` | close (end session, flush) on JVM shutdown |
@@ -143,6 +144,28 @@ String variant = flags.variant("new_checkout", "control");
 `flagsCacheTtl`. It never throws: on failure `isLoaded()` is false and every flag is off. Reading a
 flag records the value on the current scope, so errors and events in the same request carry `flags`
 and [flag health and experiments](flags.md) can split crash rates and conversions by variant.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets, aggregated in memory per name, unit and tags and sent
+as `metric` items every `metricsFlushInterval` (10 s) and on `flush` and `close`:
+
+```java
+Metrics metrics = Vaka.metrics();                                  // safe to keep in a field
+metrics.count("checkout.completed", 1, Map.of("region", "eu"));    // count(name) adds 1
+metrics.gauge("queue.depth", queue.size());
+metrics.distribution("db.query", 12.5, null, "millisecond");       // (name, value, tags, unit)
+metrics.set("active.accounts", accountId);                         // unique members (String or long)
+Order order = metrics.timing("checkout.duration", () -> checkout(cart)); // ms, unit "millisecond"
+```
+
+`timing` takes a `Supplier` or a `Runnable` (and `timeCallable` a `Callable`) and records the
+duration even when the code throws. Metrics recorded while a span is active carry its `trace_id`.
+Names are 1 to 200 letters, digits and `_ . - / :`; invalid names are dropped with one warning.
+Keep tag values low-cardinality (no user ids or raw URLs); at most 2000 series are buffered between
+sends. Distributions keep up to 1000 samples per series (reservoir sampled) with exact
+count/sum/min/max. Query them with `list_metrics` and `query_metric`; see
+[custom metrics](metrics.md).
 
 ## Behaviour
 

@@ -233,3 +233,25 @@ test('profiler: V8 CPU profiles, samples tied to the only running root span', as
   assert.ok(busy.some((s) => !s.trace_id), 'samples after the span carry none');
   for (const p of profiles) for (const s of p.samples) assert.ok(s.stack_id < p.stacks.length);
 });
+
+test('metrics: aggregated per series and sent as metric items on flush', async () => {
+  const v = await fakeVaka();
+  const r = await runFixture('metrics.mjs', v.endpoint);
+  await v.close();
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /timing=7/);
+  const m = v.items().filter((i) => i.type === 'metric');
+  const by = (name, tag) => m.filter((i) => i.name === name && (!tag || i.tags?.region === tag));
+  assert.equal(by('checkout.completed', 'eu')[0].value, 3);
+  assert.equal(by('checkout.completed', 'us')[0].value, 1);
+  assert.equal(by('checkout.completed', 'eu')[0].kind, 'counter');
+  const d = by('db.query')[0];
+  assert.deepEqual([d.kind, d.unit, d.count, d.sum, d.min, d.max, d.values], ['distribution', 'millisecond', 3, 60, 10, 30, [10, 20, 30]]);
+  const g = by('queue.depth')[0];
+  assert.deepEqual([g.kind, g.value, g.count, g.sum, g.min, g.max], ['gauge', 3, 2, 8, 3, 5]);
+  assert.deepEqual(by('active.accounts')[0].values.sort(), ['a', 'b']);
+  assert.equal(by('job.run')[0].unit, 'millisecond');
+  assert.equal(by('bad name!').length, 0);
+  assert.equal(d.release, '1.2.3');
+  assert.equal(d.environment, 'test');
+});
