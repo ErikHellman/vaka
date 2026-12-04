@@ -1151,7 +1151,7 @@ FR_SLUG=$(echo "$FR" | j 'd["slug"]'); FR_ID=$(echo "$FR" | j 'd["id"]')
 [ "$(echo "$FR" | j 'd["file_retention"]["debug_keep_releases"]')" = 10 ] || fail "file_retention default: $FR"
 curl -sf "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"debug_keep_releases":2}}' | j 'd["file_retention"]["debug_keep_releases"]' | grep -qx 2 || fail "file_retention patch"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"debug_keep_releases":-1}}')" = 400 ] || fail "file_retention range"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"keep":1}}')" = 400 ] || fail "file_retention unknown field"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"keep":1}}')" = 422 ] || fail "file_retention unknown field"
 fr_up() { curl -sf -H "authorization: Bearer $TOKEN" -X POST "$VAKA/api/v1/projects/$FR_SLUG/artifacts" -F kind=sourcemap -F "release=$1" -F name=/assets/app.js -F "file=@$SMF"; }
 [ "$(fr_up 1.0.0 | j 'd["deduplicated"]')" = False ] || fail "first upload deduplicated"
 [ "$(fr_up 1.0.0 | j '(d["duplicate"], d["deduplicated"])')" = "(True, True)" ] || fail "duplicate upload"
