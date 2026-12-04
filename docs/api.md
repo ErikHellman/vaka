@@ -343,7 +343,7 @@ See [feedback](feedback.md). Contact emails are returned to write tokens only.
 
 ## Event attachments
 
-Files uploaded with error events, and minidumps. See [attachments](attachments.md).
+Files uploaded with error events, and native crash minidumps (sent to `POST /ingest/v1/minidump`). See [attachments](attachments.md).
 
 | Method & path | Description |
 | --- | --- |

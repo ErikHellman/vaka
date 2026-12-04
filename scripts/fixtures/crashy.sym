@@ -1,0 +1,9 @@
+MODULE windows x86_64 443322116655887799AABBCCDDEEFF001 crashy.pdb
+FILE 0 c:\src\crashy\main.c
+FUNC 1000 100 0 write_config
+1000 80 42 0
+1080 80 43 0
+FUNC 2000 100 0 main
+2000 100 77 0
+STACK CFI INIT 1000 100 .cfa: $rsp 8 + .ra: .cfa -8 + ^
+STACK CFI INIT 2000 100 .cfa: $rsp 8 + .ra: .cfa -8 + ^
