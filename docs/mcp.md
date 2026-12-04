@@ -98,6 +98,8 @@ Read (everything a read token can call):
 | `get_replay` | A replay as text: summary, issues hit and the action log (clicks, typing, navigation, HTTP, console, errors) |
 | `get_replay_snapshot` | The page at a moment of a replay as an indented DOM outline (`at` = seconds, `error` or `end`) |
 | `feedback_summary` | Feedback counts by sentiment, topic, release, flag variant, day, status, platform or source, with quotes |
+| `list_attachments` | Files uploaded with error events (logs, config) and minidumps, by event or issue ([attachments](attachments.md)) |
+| `get_attachment` | One attachment; text files inline (tail or head, up to 1 MB) |
 
 Write:
 
@@ -130,7 +132,7 @@ Write:
 | `list_alert_deliveries` | Delivery log with status, attempts and optional payloads |
 | `redeliver_alert` | Send a stored delivery again |
 | `update_feedback` | Set a feedback item's status, assignee, sentiment, topics or linked issue |
-| `delete_user_data` | Delete all data for a user id in a project, including feedback and replays (cannot be undone) |
+| `delete_user_data` | Delete all data for a user id in a project, including feedback, replays and attachments (cannot be undone) |
 
 Read-only monitoring tools: `list_monitors` (state and uptime), `get_monitor` (recent checks and
 incidents), `list_incidents`, and `get_incident`, which answers "why is it down?" with the

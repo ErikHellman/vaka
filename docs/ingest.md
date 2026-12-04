@@ -225,6 +225,11 @@ batch.
 - `202` returns `{"id", "short_id"}`. `429` means the per-IP or per-session hourly limit was hit;
   don't retry it automatically.
 
+## Attachments
+
+Files for an error event (logs, config) go to `POST /ingest/v1/attachments` as
+`multipart/form-data` with an `event_id` field and file parts: see [attachments](attachments.md).
+
 ## Privacy guarantees
 
 - Web visitors are counted with a daily rotating salted hash of IP + User-Agent + project; the salt

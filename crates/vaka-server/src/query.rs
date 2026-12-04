@@ -300,6 +300,7 @@ pub async fn get_issue(state: &AppState, p: &Principal, id: &str) -> QResult<Val
         .await?;
     let mut latest_event = latest.first().map(|r| event_json(r, true)).unwrap_or(Value::Null);
     if !latest_event.is_null() {
+        latest_event["attachments"] = json!(crate::attachments::for_event(state, &project_id, latest_event["event_id"].as_str().unwrap_or("")).await);
         late_symbolicate(state, &project_id, &mut latest_event).await;
         crate::fixctx::annotate_event(state, &project_id, &mut latest_event).await;
         // Issues created before ownership rules existed get owners computed on read.
@@ -356,6 +357,7 @@ pub async fn get_issue(state: &AppState, p: &Principal, id: &str) -> QResult<Val
     issue["comments"] = json!(comments);
     issue["links"] = json!(crate::fixctx::links_for(state, &issue_id).await?);
     issue["feedback"] = crate::feedback::for_issue(state, &issue_id).await;
+    issue["attachments"] = crate::attachments::for_issue(state, &issue_id).await;
     let first_release = issue["first_release"].as_str().unwrap_or("").to_string();
     issue["suspect_commits"] = if latest_event.is_null() {
         json!([])
@@ -400,6 +402,7 @@ pub async fn get_event(state: &AppState, p: &Principal, project: &str, event_id:
     let mut ev = rows.first().map(|r| event_json(r, true)).ok_or_else(|| ApiError::not_found("event"))?;
     late_symbolicate(state, &project.id, &mut ev).await;
     crate::fixctx::annotate_event(state, &project.id, &mut ev).await;
+    ev["attachments"] = json!(crate::attachments::for_event(state, &project.id, ev["event_id"].as_str().unwrap_or("")).await);
     Ok(ev)
 }
 

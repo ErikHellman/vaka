@@ -129,6 +129,10 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/replays/{id}/snapshot": {"get": op("DOM outline of the page at a moment (at = seconds, error or end)", &[p, id, ("at", "query", false), ("max_chars", "query", false)], None)},
             "/api/v1/projects/{p}/replays/{id}/events": {"get": op("All rrweb events of a replay as a JSON array (write scope)", &[p, id], None)},
             "/api/v1/projects/{p}/replays/{id}/segments/{n}": {"get": op("One stored segment, gzipped JSON (write scope)", &[p, id, ("n", "path", true)], None)},
+            "/ingest/v1/attachments": {"post": {"summary": "Upload files for an error event (ingest key): multipart/form-data with an `event_id` field (the error's UUID) and file parts (logs, config, small files; 10 MB each, 20 per event).", "security": [], "responses": {"202": {"description": "{event_id, attachments: [{id, name, size, content_type}]}"}, "413": {"description": "file too large"}, "429": {"description": "over the hourly attachment budget"}}}},
+            "/api/v1/projects/{p}/attachments": {"get": op("List event attachments and minidumps (newest first)", &[p, ("event_id", "query", false), ("issue", "query", false), ("kind", "query", false), ("limit", "query", false)], None)},
+            "/api/v1/attachments/{id}": {"get": op("Attachment metadata, with text content inline (head or tail)", &[id, ("max_bytes", "query", false), ("part", "query", false)], None)},
+            "/api/v1/attachments/{id}/download": {"get": op("Attachment bytes (as a download)", &[id], None)},
         }
     })
 }
