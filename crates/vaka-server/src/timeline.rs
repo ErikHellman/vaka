@@ -180,8 +180,9 @@ pub async fn session_timeline(state: &AppState, p: &Principal, project: &str, se
     attach_short_ids(state, &mut items).await;
     strip(&mut items);
     let crashes = items.iter().filter(|i| i["kind"] == "crash" || i["kind"] == "error").count();
-    Ok(json!({"project": proj.slug, "session_id": session_id, "entries": items.len(), "errors": crashes, "truncated": truncated, "timeline": items,
-        "hint": "Oldest first. Kinds: session_start, pageview, screen_view, event, breadcrumb, error, crash, feedback, session_end. Open feedback with get_feedback."}))
+    let replay = crate::replay::for_session(state, &proj.id, session_id).await.unwrap_or(Value::Null);
+    Ok(json!({"project": proj.slug, "session_id": session_id, "entries": items.len(), "errors": crashes, "truncated": truncated, "timeline": items, "replay": replay,
+        "hint": "Oldest first. Kinds: session_start, pageview, screen_view, event, breadcrumb, error, crash, feedback, session_end. Open feedback with get_feedback; when `replay` is set, get_replay shows what the user did step by step."}))
 }
 
 /// The last `max` timeline entries within `minutes` before an error event (inclusive).
