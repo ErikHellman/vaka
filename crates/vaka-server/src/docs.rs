@@ -25,6 +25,7 @@ pub const DOCS: &[(&str, &str)] = &[
     doc!("api.md"),
     doc!("mcp.md"),
     doc!("privacy.md"),
+    doc!("grouping.md"),
     doc!("alerts.md"),
     doc!("performance.md"),
     doc!("flags.md"),
