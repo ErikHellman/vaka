@@ -1,9 +1,11 @@
 #![recursion_limit = "512"]
 mod admin;
+mod agents;
 mod alerts;
 mod anomalies;
 mod api;
 mod auth;
+mod autocapture;
 mod ch;
 mod cohorts;
 mod config;
@@ -19,6 +21,7 @@ mod flags;
 mod github;
 mod grouping;
 mod grouping_rules;
+mod ingest_controls;
 mod ingest;
 mod insights;
 mod live;
@@ -138,6 +141,7 @@ async fn main() -> anyhow::Result<()> {
     processor::spawn(state.clone(), work_rx);
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
+    ingest_controls::spawn_flusher(state.clone());
     alerts::spawn_digest_scheduler(state.clone());
     alerts::spawn_delivery_worker(state.clone());
     monitors::spawn_scheduler(state.clone());
@@ -145,6 +149,7 @@ async fn main() -> anyhow::Result<()> {
     attachments::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
+    agents::spawn_settings_loader(state.clone());
 
     let ingest_cors = CorsLayer::new()
         .allow_origin(Any)

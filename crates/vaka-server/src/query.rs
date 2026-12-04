@@ -690,7 +690,7 @@ pub struct AnalyticsParams {
     /// Filter as `dimension=value` pairs, e.g. {"path": "/pricing", "country": "SE"}.
     #[serde(default)]
     pub filters: std::collections::BTreeMap<String, String>,
-    /// Event type filter: pageview, screen_view, custom (default: all).
+    /// Event type filter: pageview, screen_view, custom, autocapture (default: all).
     pub r#type: Option<String>,
 }
 

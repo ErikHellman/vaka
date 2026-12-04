@@ -452,6 +452,7 @@ curl -sf "${A[@]}" "$VAKA/api/v1/projects/$OSLUG/performance/summary?since=1h" |
 
 # MCP
 M=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
+source "$(dirname "$0")/smoke-agents.sh"
 curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | grep -q '"vaka"' || fail mcp-init
 TOOLS=$(curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | j 'len(d["result"]["tools"])')
 echo "mcp tools: $TOOLS"
@@ -501,6 +502,29 @@ curl -sf "${A[@]}" "$VAKA/api/v1/issues/$BETA" | j 'd["status"] + " " + str(d["t
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["times_seen"]')" = 1 ] || fail unmerge-count
 GEV=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA/events" | j 'd["events"][0]["event_id"]')
 curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"preview_grouping\",\"arguments\":{\"project\":\"$GSLUG\",\"event_id\":\"$GEV\",\"rules\":\"error.type:Alpha* -> {{ type }}\"}}}" | j 'd["result"]["structuredContent"]["source"] + " " + str(d["result"]["structuredContent"]["changes_issue"])' | grep -qx "rule True" || fail mcp-preview-grouping
+# Ingest controls: inbound filters, sampling, spike protection, outcome stats (own project)
+IPROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-ingest\",\"platform\":\"javascript\"}")
+ISLUG=$(echo "$IPROJ" | j 'd["slug"]'); IKEY=$(echo "$IPROJ" | j 'd["ingest_key"]')
+isend() { curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $IKEY" -H 'content-type: application/json' -d "$1" >/dev/null || fail "ingest-controls send"; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$ISLUG/ingest/settings" -d '{"sample_rates":{"session":0.5}}')" = 400 ] || fail ingest-settings-invalid
+curl -sf "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$ISLUG/ingest/settings" -d '{"filters":{"releases":["0.9.*"],"error_messages":["*ResizeObserver*"],"browser_extensions":true},"sample_rates":{"span":0},"spike_protection":{"enabled":true,"multiplier":1.5,"min_per_minute":10}}' | j 'd["settings"]["filters"]["browser_extensions"]' | grep -qx True || fail ingest-settings-set
+isend '{"items":[
+ {"type":"error","release":"0.9.1","message":"old release"},
+ {"type":"error","release":"1.0.0","exception":{"type":"Error","value":"ResizeObserver loop limit exceeded"}},
+ {"type":"error","release":"1.0.0","exception":{"type":"TypeError","value":"x","stacktrace":[{"function":"f","abs_path":"chrome-extension://abc/content.js"}]}},
+ {"type":"error","release":"1.0.0","exception":{"type":"KeptError","value":"kept","stacktrace":[{"function":"g","filename":"app.js","in_app":true}]}},
+ {"type":"span","trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","span_id":"bbbbbbbbbbbbbbbb","name":"GET /x","op":"http.server","start_timestamp":1700000000,"timestamp":1700000001},
+ {"type":"span","trace_id":"cccccccccccccccccccccccccccccccc","span_id":"dddddddddddddddd","name":"GET /y","op":"http.server","start_timestamp":1700000000,"timestamp":1700000001}]}'
+EV='{"type":"event","name":"spike","url":"https://shop.example.com/"}'
+isend "{\"items\":[$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV]}"
+sleep 12
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$ISLUG/issues?since=1h" | j 'len(d["issues"])')" = 1 ] || fail "ingest filters: issues"
+IST=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$ISLUG/ingest/stats?since=1h")
+[ "$(echo "$IST" | j 'd["by_type"]["error"]["filtered"]')" = 3 ] || fail "ingest stats filtered: $IST"
+[ "$(echo "$IST" | j 'd["by_type"]["span"]["sampled"]')" = 2 ] || fail "ingest stats sampled: $IST"
+[ "$(echo "$IST" | j 'd["by_type"]["event"]["spike"] >= 5')" = True ] || fail "ingest stats spike: $IST"
+echo "$IST" | j '[r["reason"] for r in d["dropped_by_reason"]]' | grep -q browser_extension || fail "ingest stats reasons: $IST"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_stats\",\"arguments\":{\"project\":\"$ISLUG\",\"since\":\"1h\",\"interval\":\"minute\"}}}" | j 'len(d["result"]["structuredContent"]["series"]) > 0' | grep -qx True || fail mcp-ingest-stats
 # User feedback
 FHOOK=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/feedback\",\"filters\":{\"linked_to_issue\":true}}" | j 'd["id"]') || fail "feedback rule"
 curl -s "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:1/x\",\"filters\":{\"sentiment\":\"angry\"}}" | grep -q 'sentiment must be' || fail "feedback filter validation"
@@ -709,6 +733,29 @@ curl -sf "${PM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"meth
 PD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$PSLUG/users/alice")
 [ "$(echo "$PD" | j 'd["events"]')" = "2" ] || fail "erase merged user: $PD"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/users/alice?since=1h")" = 404 ] || fail "erased user still has a profile"
+
+# Web autocapture: rage and dead clicks are stored as type autocapture and grouped by page and
+# selector; an error in the same session right after the clicks is linked.
+AC=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-autocapture\",\"platform\":\"javascript\"}")
+AC_KEY=$(echo "$AC" | j 'd["ingest_key"]'); AC_SLUG=$(echo "$AC" | j 'd["slug"]')
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $AC_KEY" -H 'content-type: application/json' -d '{"items":[
+ {"type":"event","name":"$rage_click","url":"https://shop.example.com/cart","session_id":"ac1","props":{"selector":"button.apply","tag":"button","text":"Apply coupon","clicks":4}},
+ {"type":"event","name":"$dead_click","url":"https://shop.example.com/cart","session_id":"ac1","props":{"selector":"button.apply","tag":"button","text":"Apply coupon","timeout_ms":2500}},
+ {"type":"event","name":"$dead_click","url":"https://shop.example.com/","session_id":"ac2","props":{"selector":"div.hero > a.cta","tag":"a"}},
+ {"type":"event","name":"$outbound","url":"https://shop.example.com/","session_id":"ac2","props":{"selector":"a","href":"https://docs.other.org/guide","host":"docs.other.org"}},
+ {"type":"error","session_id":"ac1","exception":{"type":"TypeError","value":"coupon is null","stacktrace":[{"function":"applyCoupon","filename":"cart.js","lineno":7,"in_app":true}]}}
+]}' >/dev/null || fail "autocapture ingest"
+sleep 2
+FR=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/frustration?since=1h")
+[ "$(echo "$FR" | j '(d["totals"]["rage_clicks"], d["totals"]["dead_clicks"])')" = "(1, 2)" ] || fail "frustration totals: $FR"
+[ "$(echo "$FR" | j '[(r["path"], r["selector"], r["rage_clicks"], r["dead_clicks"]) for r in d["rows"]][0]')" = "('/cart', 'button.apply', 1, 1)" ] || fail "frustration rows: $FR"
+echo "$FR" | j 'd["rows"][0]["linked_issues"][0]["title"]' | grep -q 'coupon is null' || fail "frustration linked issue: $FR"
+[ "$(echo "$FR" | j 'd["rows"][1]["linked_issues"]')" = "[]" ] || fail "frustration unlinked row: $FR"
+AC_SUM=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/summary?since=1h")
+[ "$(echo "$AC_SUM" | j 'd["totals"]["custom_events"]')" = "0" ] || fail "autocapture counted as custom: $AC_SUM"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/breakdown?dimension=prop:host&filter=event:%24outbound&since=1h" | grep -q docs.other.org || fail "outbound breakdown"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"frustration_signals\",\"arguments\":{\"project\":\"$AC_SLUG\",\"since\":\"1h\",\"signal\":\"rage\"}}}" | j 'd["result"]["structuredContent"]["totals"]["dead_clicks"]' | grep -qx 0 || fail "mcp frustration_signals"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/frustration?signal=bogus")" = 400 ] || fail "frustration bad signal"
 
 
 # Session replay: refused until enabled; a gzipped segment (as sendBeacon sends it) and a plain

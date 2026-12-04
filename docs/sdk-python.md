@@ -178,6 +178,34 @@ FastAPIInstrumentor.instrument_app(app)
 Already using OpenTelemetry with environment variables or the Collector? Keep that setup (see
 [opentelemetry.md](opentelemetry.md)) and use the SDK for errors only.
 
+## AI agents and MCP servers
+
+`vaka.ai` records model calls, tool calls and agent runs as OpenTelemetry GenAI spans (needs the
+`otel` extra and `vaka.otel.setup()`). Vaka turns them into agent runs, tool failures, token usage
+and cost ([AI agents](ai-agents.md)). Prompt and completion text is not recorded unless you pass
+`capture_content=True`.
+
+```python
+import anthropic, openai
+import vaka.ai
+
+claude = vaka.ai.instrument_anthropic(anthropic.Anthropic())   # sync or async, streams too
+gpt = vaka.ai.instrument_openai(openai.OpenAI())               # chat.completions and responses
+
+with vaka.ai.agent("support-triage", conversation_id=ticket.id):
+    msg = claude.messages.create(model="claude-sonnet-4-5", max_tokens=1024, messages=msgs)
+    with vaka.ai.tool("fetch_url"):            # an exception marks the tool call failed
+        page = fetch(url)
+```
+
+For other clients use `with vaka.ai.llm("model", provider="ollama") as span:` and
+`vaka.ai.record_response(resp)` or `vaka.ai.record_usage(input_tokens, output_tokens, cached_tokens)`.
+Streamed OpenAI chat completions need `stream_options={"include_usage": True}` for token counts.
+
+MCP servers: put `@vaka.ai.mcp_tool()` under FastMCP's `@mcp.tool()` so every call is a
+`tools/call` server span (results with `isError` count as failures), or wrap any request handler in
+`with vaka.ai.mcp_request("resources/read", uri, session_id=...)`.
+
 ## Feature flags
 
 ```python
