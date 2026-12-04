@@ -10,7 +10,8 @@ Vaka is a self-hosted crash reporting and analytics service built for coding age
   release that ships the fix ([CLI](cli.md#record-release-commits)).
 - **Performance**: traces and spans, latency percentiles, slow endpoints, app start times,
   Web Vitals and release regressions ([performance](performance.md)), plus OTLP traces and logs
-  from any backend ([OpenTelemetry](opentelemetry.md)).
+  from any backend ([OpenTelemetry](opentelemetry.md)). AI agents and MCP servers: runs, tool
+  failures, token usage and cost from GenAI spans ([AI agents](ai-agents.md)).
 - **Web and mobile analytics**: cookieless, no-PII visitor counts, pageviews, screen views,
   referrers, UTM tags, devices and countries.
 - **Product analytics**: custom events with properties, funnels, retention, paths, cohorts,
@@ -44,6 +45,6 @@ an agent "what broke in yesterday's release and why?" and let it fix the bug.
 
 - [REST API](api.md) · [MCP tools](mcp.md) · [Ingest protocol](ingest.md)
 - [CLI](cli.md) · [Alerts](alerts.md) · [Privacy and data retention](privacy.md)
-- [Performance](performance.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Session replay](replay.md) · [Attachments and minidumps](attachments.md) · [Monitoring](monitoring.md) · [Issue grouping](grouping.md) · [OpenTelemetry](opentelemetry.md)
+- [Performance](performance.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Session replay](replay.md) · [Attachments and minidumps](attachments.md) · [Monitoring](monitoring.md) · [Issue grouping](grouping.md) · [Filtering and sampling](filtering.md) · [OpenTelemetry](opentelemetry.md) · [AI agents and MCP](ai-agents.md)
 
 Vaka is open source under MIT or Apache-2.0: https://github.com/ErikHellman/vaka

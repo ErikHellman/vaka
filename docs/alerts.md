@@ -16,11 +16,14 @@ tool `create_alert_rule`.
 | `issue_assigned` | An issue is assigned |
 | `issue_commented` | Someone comments on an issue (`event.actor` says who, so an agent can ignore its own comments) |
 | `release_created` | Vaka sees a release for the first time (first event or `set-commits`) |
+| `ingest_spike` | Spike protection starts dropping an item type ([filtering](filtering.md)); at most once an hour per type. Not for `github_issue` |
 | `perf_regression` | The newest release with spans is slower than the previous one: a transaction's p95 grew by more than `threshold` percent (default 20) or a Web Vital got worse. Once per release, checked every 10 minutes. See [performance](performance.md) |
 | `new_feedback` | A user sends feedback. Sent once tagging and crash linking are done (at most 2 minutes later), so filters can use sentiment and topics. Not for `github_issue` |
 | `monitor_down` | A [monitor](monitoring.md) goes down: a heartbeat run was missed, failed or hung. Also sent once when a monitor starts flapping, and once when it settles |
 | `monitor_up` | A monitor that was down is up again; `details.downtime_ms` says for how long. Not for `github_issue` (nor `monitor_down`) |
 | `tls_expiring` | An HTTP or TLS monitor's certificate expires within its `tls_warn_days` (default 14); `details.days_left`. Once per certificate |
+| `ai_spend` | [AI model](ai-agents.md) cost in the last 24 hours reaches `threshold` USD (default 10; needs model prices). With `filters.unit = "tokens"`, input plus output tokens instead. Once per project per UTC day, checked every 5 minutes. Not for `github_issue` |
+| `tool_error_rate` | An [agent tool](ai-agents.md) (gen_ai `execute_tool` or MCP `tools/call` spans) failed in at least `threshold` percent (default 20) of its calls in the last hour, with at least `filters.min_calls` calls (default 10). Once per tool per UTC day. Not for `github_issue` |
 | `digest` | Daily or weekly on a `schedule` in your time zone (default: daily at `threshold` o'clock UTC): per project, errors and new issues with the change from the previous period, top issues, crash-free sessions, traffic and [detected anomalies](anomalies.md), opened by a short narrative. Quiet projects are left out |
 
 A rule without `project` applies to all projects. A spike rule notifies at most once per issue
@@ -43,6 +46,9 @@ every 6 hours.
 | `linked_to_issue` | `new_feedback`: `true` only feedback about a crash, `false` only the rest |
 | `has_screenshot` | `new_feedback`: `true` or `false` |
 | `monitors` | Monitor triggers: a monitor slug or a list of slugs |
+| `unit` | `ai_spend`: `usd` (default) or `tokens` |
+| `tool` | `tool_error_rate`: glob on the tool name (`fetch_*`) |
+| `min_calls` | `tool_error_rate`: minimum calls in the hour (default 10) |
 | `monitor_kind` | Monitor triggers: `heartbeat`, `http` or `tls` |
 | `mention` | `github_issue` only: first line of the issue body, e.g. a mention that starts an agent |
 
@@ -216,6 +222,7 @@ commits, links and suggested branch and commit trailer). Slack and email message
 A `new_feedback` webhook gets `{"trigger", "project", "feedback": {"id", "short_id", "message", "source", "sentiment", "topics", "summary", "release", "url", "issue_short_id", "attachments", ...}, "url", "api_url", "sent_at"}`. Contact details are never included.
 
 A `release_created` webhook gets `{"trigger", "project", "release": {"version"}, "api_url", "sent_at"}`.
+An `ingest_spike` webhook gets `{"trigger", "project", "item_type", "cap_per_minute", "baseline_per_minute", "url", "sent_at"}`.
 
 A digest webhook gets `{"trigger": "digest", "title", "schedule", "period": {"since", "until", "label"}, "narrative", "narrative_source", "projects": [{"project", "anomalies", "errors", "errors_prev", "new_issue_count", "new_issues", "top_issues", "sessions", "crash_free_sessions", "visitors", "visitors_prev", "pageviews", "pageviews_prev"}], "sent_at"}`.
 

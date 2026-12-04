@@ -19,6 +19,7 @@ type J = QResult<Json<Value>>;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(crate::agents::router())
         .route("/api/v1/me", get(me))
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/{p}", get(get_project).patch(update_project))
@@ -38,6 +39,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/ownership/apply", post(apply_ownership))
         .route("/api/v1/projects/{p}/code-mappings", get(get_code_mappings).put(put_code_mappings))
         .route("/api/v1/projects/{p}/grouping", get(get_grouping).put(put_grouping))
+        .route("/api/v1/projects/{p}/ingest/settings", get(get_ingest_settings).patch(patch_ingest_settings))
+        .route("/api/v1/projects/{p}/ingest/stats", get(ingest_stats))
         .route("/api/v1/projects/{p}/grouping/preview", post(preview_grouping))
         .route("/api/v1/issues/{id}/merge", post(merge_issues))
         .route("/api/v1/issues/{id}/fingerprints", get(issue_fingerprints))
@@ -416,6 +419,25 @@ struct OwnershipBody {
 
 async fn put_ownership(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(body): Json<OwnershipBody>) -> J {
     Ok(Json(crate::ownership::set_ownership(&s, &p, &project, &body.rules).await?))
+}
+
+async fn get_ingest_settings(State(s): State<AppState>, p: Principal, Path(project): Path<String>) -> J {
+    Ok(Json(crate::ingest_controls::get_settings(&s, &p, &project).await?))
+}
+
+async fn patch_ingest_settings(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(body): Json<Value>) -> J {
+    Ok(Json(crate::ingest_controls::update_settings(&s, &p, &project, &body).await?))
+}
+
+#[derive(Deserialize)]
+struct IngestStatsQuery {
+    since: Option<String>,
+    until: Option<String>,
+    interval: Option<String>,
+}
+
+async fn ingest_stats(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<IngestStatsQuery>) -> J {
+    Ok(Json(crate::ingest_controls::stats(&s, &p, &project, q.since.as_deref(), q.until.as_deref(), q.interval.as_deref()).await?))
 }
 
 async fn get_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>) -> J {
@@ -1420,8 +1442,17 @@ pub async fn create_rule_inner(s: &AppState, p: &Principal, b: RuleBody) -> QRes
     if channel == "github_issue" && matches!(trigger.as_str(), "monitor_down" | "monitor_up" | "tls_expiring") {
         return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for monitor alerts"));
     }
-    if channel == "github_issue" && matches!(trigger.as_str(), "digest" | "release_created" | "perf_regression") {
+    if channel == "github_issue" && matches!(trigger.as_str(), "digest" | "release_created" | "perf_regression" | "ingest_spike") {
         return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for digests, releases and performance regressions"));
+    }
+    if channel == "github_issue" && crate::agents::is_alert_trigger(&trigger) {
+        return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for AI alerts"));
+    }
+    if trigger == "tool_error_rate" && !(1..=100).contains(&b.threshold.unwrap_or(20)) {
+        return Err(ApiError::bad("for tool_error_rate, threshold is the error rate in percent (1 to 100, default 20)"));
+    }
+    if trigger == "ai_spend" && b.threshold.unwrap_or(10) < 1 {
+        return Err(ApiError::bad("for ai_spend, threshold is USD (or tokens with filters.unit = \"tokens\") in the last 24 hours, at least 1"));
     }
     if trigger == "perf_regression" && !(1..=1000).contains(&b.threshold.unwrap_or(20)) {
         return Err(ApiError::bad("for perf_regression, threshold is the p95 increase in percent (1 to 1000, default 20)"));
@@ -1447,6 +1478,8 @@ pub async fn create_rule_inner(s: &AppState, p: &Principal, b: RuleBody) -> QRes
         "digest" => 8,
         "threshold" => 100,
         "perf_regression" => 20,
+        "tool_error_rate" => 20,
+        "ai_spend" => 10,
         _ => 0,
     }))
     .bind(b.enabled.unwrap_or(true) as i64)

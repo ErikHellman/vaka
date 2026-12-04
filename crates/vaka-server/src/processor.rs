@@ -50,6 +50,8 @@ pub struct SpanRow {
     pub attributes: BTreeMap<String, String>,
     pub measurements: BTreeMap<String, f64>,
     pub retention_days: u16,
+    #[serde(flatten)]
+    pub ai: crate::agents::AiCols,
 }
 
 #[derive(Debug, Serialize, Clone)]

@@ -145,6 +145,40 @@ Fields: `message` (required), `email`, `name`, `eventId`, `issue`, `userId`, `se
 
 Link it to a crash with the event id from a capture call, or to an issue by its short id (`API-12`). Pass the end user's IP address: feedback is rate limited per address (10 an hour by default), so without it all feedback from your server shares one limit. Vaka believes the address only from backends on a private network or listed in `VAKA_TRUSTED_PROXIES`. Rejected feedback raises an error with the HTTP status; 429 means a limit was hit. See [user feedback](feedback.md).
 
+## AI agents and MCP servers
+
+Model calls, tool calls and agent runs become OpenTelemetry GenAI spans, which Vaka turns into
+agent runs, tool failures, token usage and cost ([AI agents](ai-agents.md)). Prompt and completion
+text is not recorded unless you pass `captureContent: true`.
+
+```ts
+import Anthropic from '@anthropic-ai/sdk';
+import OpenAI from 'openai';
+import * as vaka from '@hellsoft/vaka-node';
+
+const anthropic = vaka.instrumentAnthropic(new Anthropic());   // messages.create, streams too
+const openai = vaka.instrumentOpenAI(new OpenAI());            // chat.completions.create, responses.create
+
+await vaka.traceAgent('support-triage', async () => {
+  const msg = await anthropic.messages.create({ model: 'claude-sonnet-4-5', max_tokens: 1024, messages });
+  const page = await vaka.traceTool('fetch_url', () => fetchUrl(url));    // a throw marks the tool failed
+}, { conversationId: ticket.id });
+```
+
+`traceLlm({model, provider, operation}, fn, extract?)` wraps any other client; `extract` maps the
+response to `{usage: {inputTokens, outputTokens, cachedTokens}, model, finishReasons}`. For
+streamed OpenAI chat completions pass `stream_options: {include_usage: true}` to get tokens. Any
+OpenAI-compatible client works with `instrumentOpenAI(client, {provider: 'ollama'})`.
+
+MCP servers built with `@modelcontextprotocol/sdk` get one server span per request (tools/call,
+resources/read, prompts/get, ...), with the session id and tool name; results with `isError: true`
+count as failures. Instrument before registering tools:
+
+```ts
+const server = vaka.instrumentMcpServer(new McpServer({ name: 'docs', version: '1.0.0' }));
+server.registerTool('search_docs', { /* ... */ }, handler);
+```
+
 ## Frameworks
 
 **Express**: `app.use(Vaka.requestHandler())` before routes, `app.use(Vaka.errorHandler())` after.

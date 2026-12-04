@@ -525,9 +525,16 @@ async fn accept_items(
     // fill the shared queue for every project.
     let now = now_ms();
     let n = items.len() as u32;
+    let type_of = |v: &Value| v.get("type").and_then(|t| t.as_str()).or(forced_type).unwrap_or("unknown").to_string();
+    let record_all = |outcome: &'static str| {
+        for v in &items {
+            crate::ingest_controls::record(&project.id, &type_of(v), outcome, "", 1);
+        }
+    };
     if let Some(ip) = ctx.ip {
         let key = format!("{}|{}", project.id, crate::ratelimit::ip_key(ip));
         if !crate::ratelimit::INGEST.take_n(&key, n, state.config.ingest_per_ip_minute, now) {
+            record_all("rate_limited");
             return Err(IngestError(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many items from this address for this project, retry with backoff".into(),
@@ -536,6 +543,7 @@ async fn accept_items(
     }
     if !crate::ratelimit::INGEST.take_n(&project.id, n, state.config.ingest_per_project_minute, now)
     {
+        record_all("rate_limited");
         return Err(IngestError(
             StatusCode::TOO_MANY_REQUESTS,
             "this project is over its ingest rate limit, retry with backoff".into(),
@@ -560,14 +568,30 @@ async fn accept_items(
     let mut accepted = 0usize;
     let mut rejected = Vec::new();
     let salt = current_salt(state).await;
+    let controls = crate::ingest_controls::for_project(state, &project.id).await;
+    let mut types: Vec<String> = Vec::new();
     for (index, mut raw) in items.into_iter().enumerate() {
         if let (Some(t), Value::Object(o)) = (forced_type, &mut raw) {
             o.entry("type").or_insert_with(|| Value::String(t.to_string()));
         }
+        let item_type = type_of(&raw);
+        types.push(item_type.clone());
+        if item_type != "feedback" {
+            let outcome = crate::ingest_controls::decide(state, project, &controls, &item_type, &raw, ctx);
+            if outcome != crate::ingest_controls::Outcome::Keep {
+                // Dropped on purpose: report it as accepted so SDKs don't retry it.
+                crate::ingest_controls::record_outcome(&project.id, &item_type, outcome);
+                accepted += 1;
+                continue;
+            }
+        }
         if raw.get("type").and_then(|t| t.as_str()) == Some("feedback") {
             match serde_json::from_value::<crate::feedback::FeedbackItem>(raw) {
                 Ok(item) => match crate::feedback::ingest(state, project, ctx, item, vec![]).await {
-                    Ok(_) => accepted += 1,
+                    Ok(_) => {
+                        crate::ingest_controls::record(&project.id, "feedback", "accepted", "", 1);
+                        accepted += 1
+                    }
                     Err(r @ crate::feedback::Reject::Unavailable(_)) => return Err(feedback_error(r)),
                     Err(r) => rejected.push(Rejected { index, error: r.message().to_string() }),
                 },
@@ -617,6 +641,7 @@ async fn accept_items(
                     Some(row) => Work::Event(Box::new(row)),
                     None => {
                         // Bots are dropped silently; count them as accepted.
+                        crate::ingest_controls::record(&project.id, "event", "filtered", "web_crawler", 1);
                         accepted += 1;
                         continue;
                     }
@@ -640,7 +665,11 @@ async fn accept_items(
             // The processor releases this slot once the error event is stored.
             slots.transfer_one();
         }
+        crate::ingest_controls::record(&project.id, &item_type, "accepted", "", 1);
         accepted += 1;
+    }
+    for r in &rejected {
+        crate::ingest_controls::record(&project.id, types.get(r.index).map(String::as_str).unwrap_or("unknown"), "invalid", "", 1);
     }
     Ok((accepted, rejected))
 }

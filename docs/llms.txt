@@ -53,6 +53,8 @@ Breakpad, Electron) go to `/ingest/v1/minidump` and become fatal error events; u
 files or ELF/dSYM/PDB debug files for names.
 Bad grouping: `preview_grouping` → `set_grouping_rules` (fingerprint and in-app stack rules) for
 new events, `merge_issues` for existing ones; `unmerge_issue` undoes a merge.
+Noise and volume: `update_ingest_settings` (inbound filters, sample rates, spike protection);
+`ingest_stats` shows what was dropped and why ("why is data missing?").
 Source links need either `set-commits` (repository) or `set_code_mappings`; owners come from
 `set_ownership_rules`.
 
@@ -65,6 +67,14 @@ Source links need either `set-commits` (repository) or `set_code_mappings`; owne
 For trends over time (when did it start, did the fix work, latency per hour) use `errors_timeseries`
 (`group_by=issue` or `release`), `performance_timeseries` and `sessions_timeseries` (crash-free rate per
 release over time).
+
+## AI agents and MCP servers
+
+Agents and MCP servers instrumented with OpenTelemetry GenAI spans (or Vaka's helpers) send to the
+normal OTLP endpoint. "What did the agent do / why did it fail?": `agent_runs` → `get_agent_run`
+(transcript of model and tool calls). "Which tools fail?": `tool_failures`. "What does it cost?":
+`llm_usage` (`group_by` model or agent; set prices with `update_ai_settings`). MCP server health:
+`mcp_server_summary`. Prompt text is not stored unless an admin enables `capture_content`.
 
 ## Feature flags and experiments
 
@@ -103,6 +113,7 @@ joins and leaves to a webhook (CRM, email tool) hourly or daily.
 - [Ingest protocol (write your own SDK)]({{ENDPOINT}}/docs/ingest.md)
 - [CLI: debug file uploads]({{ENDPOINT}}/docs/cli.md)
 - [Issue grouping: fingerprint rules, stack trace rules, merge and unmerge]({{ENDPOINT}}/docs/grouping.md)
+- [Filtering, sampling and spike protection]({{ENDPOINT}}/docs/filtering.md)
 - [Alerts: webhooks, Slack, email, SMS (46elks, Twilio, Sinch), daily digests]({{ENDPOINT}}/docs/alerts.md)
 - [Real-time: polling, the live SSE stream of new errors/events/spans, webhooks]({{ENDPOINT}}/docs/realtime.md)
 - [Grafana: the Vaka data source plugin (query types, alerting, live), Infinity datasource, ClickHouse datasource]({{ENDPOINT}}/docs/grafana.md)
@@ -113,6 +124,7 @@ joins and leaves to a webhook (CRM, email tool) hourly or daily.
 - [Data governance: tracking plan, annotations, lookup tables]({{ENDPOINT}}/docs/governance.md)
 - [OpenTelemetry: OTLP traces and logs from any backend]({{ENDPOINT}}/docs/opentelemetry.md)
 - [Data export: NDJSON/Parquet downloads, scheduled S3 exports, cohort sync]({{ENDPOINT}}/docs/export.md)
+- [AI agents and MCP servers: runs, tool failures, token usage and cost]({{ENDPOINT}}/docs/ai-agents.md)
 - [Privacy, retention, user deletion]({{ENDPOINT}}/docs/privacy.md)
 - [Self-hosting: Docker Compose, configuration, backups]({{ENDPOINT}}/docs/self-hosting.md)
 - [Deploy on Fly.io]({{ENDPOINT}}/docs/deploy-fly.md)

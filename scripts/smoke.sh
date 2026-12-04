@@ -452,6 +452,7 @@ curl -sf "${A[@]}" "$VAKA/api/v1/projects/$OSLUG/performance/summary?since=1h" |
 
 # MCP
 M=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
+source "$(dirname "$0")/smoke-agents.sh"
 curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | grep -q '"vaka"' || fail mcp-init
 TOOLS=$(curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | j 'len(d["result"]["tools"])')
 echo "mcp tools: $TOOLS"
@@ -501,6 +502,29 @@ curl -sf "${A[@]}" "$VAKA/api/v1/issues/$BETA" | j 'd["status"] + " " + str(d["t
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["times_seen"]')" = 1 ] || fail unmerge-count
 GEV=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA/events" | j 'd["events"][0]["event_id"]')
 curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"preview_grouping\",\"arguments\":{\"project\":\"$GSLUG\",\"event_id\":\"$GEV\",\"rules\":\"error.type:Alpha* -> {{ type }}\"}}}" | j 'd["result"]["structuredContent"]["source"] + " " + str(d["result"]["structuredContent"]["changes_issue"])' | grep -qx "rule True" || fail mcp-preview-grouping
+# Ingest controls: inbound filters, sampling, spike protection, outcome stats (own project)
+IPROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-ingest\",\"platform\":\"javascript\"}")
+ISLUG=$(echo "$IPROJ" | j 'd["slug"]'); IKEY=$(echo "$IPROJ" | j 'd["ingest_key"]')
+isend() { curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $IKEY" -H 'content-type: application/json' -d "$1" >/dev/null || fail "ingest-controls send"; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$ISLUG/ingest/settings" -d '{"sample_rates":{"session":0.5}}')" = 400 ] || fail ingest-settings-invalid
+curl -sf "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$ISLUG/ingest/settings" -d '{"filters":{"releases":["0.9.*"],"error_messages":["*ResizeObserver*"],"browser_extensions":true},"sample_rates":{"span":0},"spike_protection":{"enabled":true,"multiplier":1.5,"min_per_minute":10}}' | j 'd["settings"]["filters"]["browser_extensions"]' | grep -qx True || fail ingest-settings-set
+isend '{"items":[
+ {"type":"error","release":"0.9.1","message":"old release"},
+ {"type":"error","release":"1.0.0","exception":{"type":"Error","value":"ResizeObserver loop limit exceeded"}},
+ {"type":"error","release":"1.0.0","exception":{"type":"TypeError","value":"x","stacktrace":[{"function":"f","abs_path":"chrome-extension://abc/content.js"}]}},
+ {"type":"error","release":"1.0.0","exception":{"type":"KeptError","value":"kept","stacktrace":[{"function":"g","filename":"app.js","in_app":true}]}},
+ {"type":"span","trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","span_id":"bbbbbbbbbbbbbbbb","name":"GET /x","op":"http.server","start_timestamp":1700000000,"timestamp":1700000001},
+ {"type":"span","trace_id":"cccccccccccccccccccccccccccccccc","span_id":"dddddddddddddddd","name":"GET /y","op":"http.server","start_timestamp":1700000000,"timestamp":1700000001}]}'
+EV='{"type":"event","name":"spike","url":"https://shop.example.com/"}'
+isend "{\"items\":[$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV,$EV]}"
+sleep 12
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$ISLUG/issues?since=1h" | j 'len(d["issues"])')" = 1 ] || fail "ingest filters: issues"
+IST=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$ISLUG/ingest/stats?since=1h")
+[ "$(echo "$IST" | j 'd["by_type"]["error"]["filtered"]')" = 3 ] || fail "ingest stats filtered: $IST"
+[ "$(echo "$IST" | j 'd["by_type"]["span"]["sampled"]')" = 2 ] || fail "ingest stats sampled: $IST"
+[ "$(echo "$IST" | j 'd["by_type"]["event"]["spike"] >= 5')" = True ] || fail "ingest stats spike: $IST"
+echo "$IST" | j '[r["reason"] for r in d["dropped_by_reason"]]' | grep -q browser_extension || fail "ingest stats reasons: $IST"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ingest_stats\",\"arguments\":{\"project\":\"$ISLUG\",\"since\":\"1h\",\"interval\":\"minute\"}}}" | j 'len(d["result"]["structuredContent"]["series"]) > 0' | grep -qx True || fail mcp-ingest-stats
 # User feedback
 FHOOK=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/feedback\",\"filters\":{\"linked_to_issue\":true}}" | j 'd["id"]') || fail "feedback rule"
 curl -s "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:1/x\",\"filters\":{\"sentiment\":\"angry\"}}" | grep -q 'sentiment must be' || fail "feedback filter validation"

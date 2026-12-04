@@ -59,6 +59,20 @@ A resolved issue that receives a new event is reopened and marked as a regressio
 `regression` alerts). With `resolved_in_release`, events from releases first seen before that
 release don't count (old clients still crashing are expected).
 
+## AI agents and MCP
+
+See [ai-agents.md](ai-agents.md). All take `since`, `until`, `environment`, `release`, `service`.
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/agents/runs` | Agent runs: duration, agents, models, `llm_calls`, `tool_calls`, `tool_errors`, tokens, `cost_usd` (`agent`, `model`, `tool`, `conversation`, `errors_only`, `sort`: recent\|cost\|tokens\|duration\|errors\|tool_calls) |
+| `GET /projects/{p}/agents/runs/{trace_id}` | One run: `transcript`, `steps`, `summary`, `errors` |
+| `GET /projects/{p}/agents/tools` | Tool calls by tool and service: calls, errors, `error_rate`, p50/p95, `error_types` (`tool`, `agent`, `min_count`, `sort`) |
+| `GET /projects/{p}/agents/usage` | Tokens and cost of model calls; `group_by` model\|agent\|provider\|operation\|release\|service\|environment; `interval` adds `series` |
+| `GET /projects/{p}/agents/mcp` | MCP traffic per method and target (`side`: server\|client\|all) |
+| `GET /projects/{p}/agents/settings` | `capture_content` and `prices` |
+| `PATCH /projects/{p}/agents/settings` | `{prices?: {"<model>": {input, output, cached_input?}}, capture_content?}`; prices need write, `capture_content` an admin |
+
 ## Grouping
 
 | Method & path | Description |
@@ -71,6 +85,14 @@ release don't count (old clients still crashing are expected).
 | `POST /issues/{id}/unmerge` | `{"fingerprint"}` moves that fingerprint's events back to its original issue |
 
 Merged issues have status `merged` and `merged_into`; `status=all` lists leave them out.
+
+## Ingest controls
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/ingest/settings` | Inbound filters, sample rates and spike protection ([filtering](filtering.md)) |
+| `PATCH /projects/{p}/ingest/settings` | `{"filters"?, "sample_rates"?, "spike_protection"?}`; fields given are changed |
+| `GET /projects/{p}/ingest/stats` | Items per type and outcome (accepted, filtered, sampled, spike, rate_limited, invalid): `since`, `until`, `interval` |
 
 ## Performance
 
