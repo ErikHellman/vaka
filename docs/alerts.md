@@ -16,6 +16,7 @@ tool `create_alert_rule`.
 | `issue_assigned` | An issue is assigned |
 | `issue_commented` | Someone comments on an issue (`event.actor` says who, so an agent can ignore its own comments) |
 | `release_created` | Vaka sees a release for the first time (first event or `set-commits`) |
+| `ingest_spike` | Spike protection starts dropping an item type ([filtering](filtering.md)); at most once an hour per type. Not for `github_issue` |
 | `perf_regression` | The newest release with spans is slower than the previous one: a transaction's p95 grew by more than `threshold` percent (default 20) or a Web Vital got worse. Once per release, checked every 10 minutes. See [performance](performance.md) |
 | `new_feedback` | A user sends feedback. Sent once tagging and crash linking are done (at most 2 minutes later), so filters can use sentiment and topics. Not for `github_issue` |
 | `monitor_down` | A [monitor](monitoring.md) goes down: a heartbeat run was missed, failed or hung. Also sent once when a monitor starts flapping, and once when it settles |
@@ -216,6 +217,7 @@ commits, links and suggested branch and commit trailer). Slack and email message
 A `new_feedback` webhook gets `{"trigger", "project", "feedback": {"id", "short_id", "message", "source", "sentiment", "topics", "summary", "release", "url", "issue_short_id", "attachments", ...}, "url", "api_url", "sent_at"}`. Contact details are never included.
 
 A `release_created` webhook gets `{"trigger", "project", "release": {"version"}, "api_url", "sent_at"}`.
+An `ingest_spike` webhook gets `{"trigger", "project", "item_type", "cap_per_minute", "baseline_per_minute", "url", "sent_at"}`.
 
 A digest webhook gets `{"trigger": "digest", "title", "schedule", "period": {"since", "until", "label"}, "narrative", "narrative_source", "projects": [{"project", "anomalies", "errors", "errors_prev", "new_issue_count", "new_issues", "top_issues", "sessions", "crash_free_sessions", "visitors", "visitors_prev", "pageviews", "pageviews_prev"}], "sent_at"}`.
 

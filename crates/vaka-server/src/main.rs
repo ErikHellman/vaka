@@ -17,6 +17,7 @@ mod flags;
 mod github;
 mod grouping;
 mod grouping_rules;
+mod ingest_controls;
 mod ingest;
 mod insights;
 mod live;
@@ -134,6 +135,7 @@ async fn main() -> anyhow::Result<()> {
     processor::spawn(state.clone(), work_rx);
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
+    ingest_controls::spawn_flusher(state.clone());
     alerts::spawn_digest_scheduler(state.clone());
     alerts::spawn_delivery_worker(state.clone());
     monitors::spawn_scheduler(state.clone());

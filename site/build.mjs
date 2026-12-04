@@ -18,6 +18,7 @@ const nav = [
   ['REST API', 'api'],
   ['CLI', 'cli'],
   ['Issue grouping', 'grouping'],
+  ['Filtering and sampling', 'filtering'],
   ['Alerts', 'alerts'],
   ['Monitoring', 'monitoring'],
   ['Real-time', 'realtime'],

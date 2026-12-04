@@ -305,6 +305,18 @@ CREATE TABLE IF NOT EXISTS monitor_checks (
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, monitor_id, timestamp)
 TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+CREATE TABLE IF NOT EXISTS ingest_outcomes (
+    timestamp DateTime64(3, 'UTC'),
+    project_id LowCardinality(String),
+    item_type LowCardinality(String),
+    outcome LowCardinality(String),
+    reason LowCardinality(String),
+    n UInt64
+) ENGINE = SummingMergeTree(n)
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, timestamp, item_type, outcome, reason)
+TTL toDateTime(timestamp) + toIntervalDay(90);
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and
