@@ -687,6 +687,37 @@ sleep 2
 CTRY=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GEO_SLUG/analytics/breakdown?dimension=country&since=1h")
 [ "$(echo "$CTRY" | j 'sorted(r["value"] for r in d["rows"])')" = "['SE', 'US']" ] || fail "country lookup: $CTRY"
 
+# Custom metrics (own project): counters, gauges, distributions and sets, aggregated per minute
+MPROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-metrics\",\"platform\":\"node\"}")
+MKEY=$(echo "$MPROJ" | j 'd["ingest_key"]'); MSLUG=$(echo "$MPROJ" | j 'd["slug"]')
+MTID=5bf92f3577b34da6a3ce929d0e0e4737
+MR=$(curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $MKEY" -H 'content-type: application/json' -d "{\"items\":[
+ {\"type\":\"metric\",\"name\":\"checkout.completed\",\"kind\":\"counter\",\"value\":2,\"tags\":{\"region\":\"eu\"}},
+ {\"type\":\"metric\",\"name\":\"checkout.completed\",\"kind\":\"counter\",\"tags\":{\"region\":\"us\"}},
+ {\"type\":\"metric\",\"name\":\"checkout.completed\",\"kind\":\"counter\",\"value\":3,\"tags\":{\"region\":\"eu\"},\"trace_id\":\"$MTID\"},
+ {\"type\":\"metric\",\"name\":\"db.query.duration\",\"kind\":\"distribution\",\"values\":[10,20,30,40,100],\"unit\":\"ms\"},
+ {\"type\":\"metric\",\"name\":\"active.users\",\"kind\":\"set\",\"values\":[\"a\",\"b\",\"a\"]},
+ {\"type\":\"metric\",\"name\":\"bad name!\",\"kind\":\"counter\"},
+ {\"type\":\"span\",\"trace_id\":\"$MTID\",\"span_id\":\"a1b2c3d4e5f60718\",\"name\":\"POST /checkout\",\"op\":\"http.server\",\"kind\":\"server\",\"duration_ms\":120},
+ {\"type\":\"error\",\"trace_id\":\"$MTID\",\"exception\":{\"type\":\"MetricLinkedError\",\"value\":\"checkout blew up\"}}]}")
+[ "$(echo "$MR" | j '(d["accepted"], len(d["rejected"]))')" = "(7, 1)" ] || fail "metric ingest: $MR"
+curl -sf -X POST "$VAKA/ingest/v1/metrics" -H "x-vaka-key: $MKEY" -H 'content-type: application/json' -d '{"name":"queue.depth","kind":"gauge","value":7}' >/dev/null || fail "metrics endpoint"
+for i in $(seq 1 30); do [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics?since=1h" | j 'len(d["metrics"])')" = "4" ] && break; sleep 1; done
+ML=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics?since=1h")
+[ "$(echo "$ML" | j 'sorted((m["name"], m["kind"], m["unit"]) for m in d["metrics"])')" = "[('active.users', 'set', 'none'), ('checkout.completed', 'counter', 'none'), ('db.query.duration', 'distribution', 'millisecond'), ('queue.depth', 'gauge', 'none')]" ] || fail "list metrics: $ML"
+[ "$(echo "$ML" | j '[m["tag_keys"] for m in d["metrics"] if m["name"] == "checkout.completed"][0]')" = "['region']" ] || fail "metric tag keys: $ML"
+MQ=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=checkout.completed&since=1h&interval=minute&group_by=region&include_traces=true")
+[ "$(echo "$MQ" | j '(d["aggregate"], d["total"]["value"], [(g["key"], g["total"]["value"]) for g in d["groups"]])')" = "('sum', 6, [('eu', 5), ('us', 1)])" ] || fail "query metric: $MQ"
+[ "$(echo "$MQ" | j '(d["linked"]["traces"][0]["transaction"], d["linked"]["issues"][0]["title"])')" = "('POST /checkout', 'MetricLinkedError: checkout blew up')" ] || fail "metric linked traces: $MQ"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=db.query.duration&since=1h" | j '(d["aggregate"], d["total"]["value"] > 40, d["total"]["count"])')" = "('p95', True, 5)" ] || fail "distribution p95"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=active.users&since=1h" | j 'd["total"]["value"]')" = "2" ] || fail "set uniq"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=queue.depth&aggregate=last&since=1h&interval=5m&fill=true" | j '(d["total"]["value"], len(d["series"]) >= 12)')" = "(7, True)" ] || fail "gauge last + fill"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=queue.depth&aggregate=p95")" = 400 ] || fail "aggregate validation"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$MSLUG/metrics/query?name=nope")" = 400 ] || fail "unknown metric"
+MM=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
+curl -sf "${MM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_metrics\",\"arguments\":{\"project\":\"$MSLUG\",\"name\":\"checkout.completed\",\"since\":\"1h\"}}}" | j 'sorted(v["value"] for v in d["result"]["structuredContent"]["metrics"][0]["tag_values"]["region"])' | grep -qx "\['eu', 'us'\]" || fail "mcp list_metrics"
+curl -sf "${MM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"query_metric\",\"arguments\":{\"project\":\"$MSLUG\",\"name\":\"checkout.completed\",\"tags\":{\"region\":\"eu\"},\"since\":\"1h\"}}}" | j 'd["result"]["structuredContent"]["total"]["value"]' | grep -qx 5 || fail "mcp query_metric"
+echo "metrics ok"
 # Web autocapture: rage and dead clicks are stored as type autocapture and grouped by page and
 # selector; an error in the same session right after the clicks is linked.
 AC=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-autocapture\",\"platform\":\"javascript\"}")

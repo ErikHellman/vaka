@@ -28,7 +28,10 @@ Content-Encoding: gzip          (optional)
 - At most 1000 items and 20 MB (after decompression) per request.
 - The body is parsed as JSON regardless of `Content-Type` (so `text/plain` beacons work).
 - Single-kind shortcuts accept one item or an array, without `type`:
-  `POST /ingest/v1/errors`, `/ingest/v1/sessions`, `/ingest/v1/events`, `/ingest/v1/spans`.
+  `POST /ingest/v1/errors`, `/ingest/v1/sessions`, `/ingest/v1/events`, `/ingest/v1/spans`,
+  `/ingest/v1/metrics`.
+- Custom metrics: `{"type": "metric", ...}` items in a batch, or `POST /ingest/v1/metrics`; see
+  [metrics.md](metrics.md).
 - Batches may also carry `{"type": "feedback", ...}` items (without screenshots); see
   [Feedback item](#feedback-item).
 
