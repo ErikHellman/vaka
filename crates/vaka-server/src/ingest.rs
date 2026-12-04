@@ -24,6 +24,7 @@ pub fn router() -> Router<AppState> {
         .route("/ingest/v1/batch", post(batch))
         .route("/ingest/v1/flags", post(flags))
         .route("/ingest/v1/feedback", post(feedback).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route("/ingest/v1/attachments", post(attachments).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/ingest/v1/{kind}", post(single_kind))
         .route("/ingest/v1/monitors/{slug}/check-ins", post(monitor_check_in))
         .route("/ingest/v1/monitors/{slug}/{status}", get(monitor_check_in_short).post(monitor_check_in_short))
@@ -337,6 +338,50 @@ async fn feedback(
     let ctx = build_ctx(&state, &headers, peer, sdk_from_headers(&headers));
     let v = crate::feedback::ingest(&state, &project, &ctx, item, uploads).await.map_err(feedback_error)?;
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
+}
+
+/// Event attachments: `multipart/form-data` with an `event_id` field (the error event's UUID)
+/// and one or more file parts (logs, config, small files).
+async fn attachments(
+    State(state): State<AppState>,
+    Query(q): Query<KeyQuery>,
+    req: axum::extract::Request,
+) -> Result<Response, IngestError> {
+    use axum::extract::FromRequest;
+    let headers = req.headers().clone();
+    let project = authenticate(&state, &headers, &q).await?;
+    let _slot = crate::readonly::Pending::try_acquire(1).ok_or_else(read_only_error)?;
+    let max = crate::attachments::max_file_bytes();
+    let bad = |m: String| IngestError(StatusCode::BAD_REQUEST, m);
+    let mut mp = axum::extract::Multipart::from_request(req, &state)
+        .await
+        .map_err(|e| bad(format!("send multipart/form-data with an `event_id` field and file parts: {e}")))?;
+    let mut event_id = None;
+    let mut uploads = Vec::new();
+    while let Some(mut field) = mp.next_field().await.map_err(|e| bad(format!("bad multipart body: {e}")))? {
+        let name = field.name().unwrap_or("").to_string();
+        if field.file_name().is_none() && name == "event_id" {
+            let text = field.text().await.map_err(|e| bad(e.to_string()))?;
+            event_id = Some(crate::attachments::valid_event_id(&text).ok_or_else(|| bad("`event_id` must be the error event's UUID".into()))?);
+            continue;
+        }
+        if field.file_name().is_none() && name != "file" && name != "attachment" {
+            continue; // other text fields are ignored
+        }
+        let file_name = field.file_name().map(String::from).unwrap_or_else(|| name.clone());
+        let content_type = field.content_type().unwrap_or("").to_string();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(|e| bad(format!("upload interrupted: {e}")))? {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() > max {
+                return Err(IngestError(StatusCode::PAYLOAD_TOO_LARGE, format!("attachment `{file_name}` is larger than {} MB", max / (1024 * 1024))));
+            }
+        }
+        uploads.push(crate::attachments::Upload { name: file_name, content_type, bytes });
+    }
+    let event_id = event_id.ok_or_else(|| bad("missing `event_id` field (the error event's UUID)".into()))?;
+    let stored = crate::attachments::store(&state, &project, &event_id, "attachment", uploads, &Value::Null).await.map_err(feedback_error)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"event_id": event_id, "attachments": stored}))).into_response())
 }
 
 fn build_ctx(state: &AppState, headers: &HeaderMap, peer: SocketAddr, sdk: SdkInfo) -> RequestCtx {

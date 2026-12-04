@@ -27,6 +27,7 @@ const nav = [
   ['Feature flags', 'flags'],
   ['Anomalies and digests', 'anomalies'],
   ['User feedback', 'feedback'],
+  ['Attachments and minidumps', 'attachments'],
   ['OpenTelemetry', 'opentelemetry'],
   ['Privacy', 'privacy'],
   ['Ingest protocol', 'ingest'],
