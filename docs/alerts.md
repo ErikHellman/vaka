@@ -24,6 +24,7 @@ tool `create_alert_rule`.
 | `tls_expiring` | An HTTP or TLS monitor's certificate expires within its `tls_warn_days` (default 14); `details.days_left`. Once per certificate |
 | `ai_spend` | [AI model](ai-agents.md) cost in the last 24 hours reaches `threshold` USD (default 10; needs model prices). With `filters.unit = "tokens"`, input plus output tokens instead. Once per project per UTC day, checked every 5 minutes. Not for `github_issue` |
 | `tool_error_rate` | An [agent tool](ai-agents.md) (gen_ai `execute_tool` or MCP `tools/call` spans) failed in at least `threshold` percent (default 20) of its calls in the last hour, with at least `filters.min_calls` calls (default 10). Once per tool per UTC day. Not for `github_issue` |
+| `metric_threshold` | A [custom metric](metrics.md)'s aggregate over a trailing window crosses a value: `filters` `{metric, value, op?, aggregate?, window?, tags?, environment?, kind?}` (see below). Checked every minute; notifies once when the condition starts to hold (`status: "firing"`) and once when it stops (`"resolved"`). Needs `project`. Not for `github_issue` |
 | `digest` | Daily or weekly on a `schedule` in your time zone (default: daily at `threshold` o'clock UTC): per project, errors and new issues with the change from the previous period, top issues, crash-free sessions, traffic and [detected anomalies](anomalies.md), opened by a short narrative. Quiet projects are left out |
 
 A rule without `project` applies to all projects. A spike rule notifies at most once per issue
@@ -51,6 +52,18 @@ every 6 hours.
 | `min_calls` | `tool_error_rate`: minimum calls in the hour (default 10) |
 | `monitor_kind` | Monitor triggers: `heartbeat`, `http` or `tls` |
 | `mention` | `github_issue` only: first line of the issue body, e.g. a mention that starts an agent |
+
+`metric_threshold` rules use their own filters: `metric` (required), `value` (number; else the
+rule's `threshold`), `op` (`>` default, `>=`, `<`, `<=`), `aggregate` (default by kind: counter
+`sum`, gauge `avg`, distribution `p95`, set `uniq`), `window` (`1m` to `24h`, default `5m`), `tags`
+(exact `{key: value}`) and `environment`. The payload carries `metric`, `aggregate`, `condition`,
+`value`, `status` and a `url` to `query_metric` with linked traces. `POST /alert-rules/{id}/test`
+sends the current reading.
+
+```json
+{"project": "shop", "trigger": "metric_threshold", "channel": "slack", "target": "https://hooks.slack.com/services/…",
+ "filters": {"metric": "checkout.failed", "aggregate": "sum", "op": ">", "value": 10, "window": "5m", "tags": {"region": "eu"}}}
+```
 
 `environment`, `unhandled_only` and `tags` apply to triggers caused by an error event
 (`new_issue`, `regression`). `max_per_hour` caps deliveries per rule (default 10 for GitHub
