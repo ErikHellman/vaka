@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,8 @@ type fakeServer struct {
 	fbStatus int
 	// monitor check-ins (path, body)
 	checkIns []checkInReq
+	// pprof uploads (query, body)
+	profiles []checkInReq
 }
 
 type checkInReq struct {
@@ -93,6 +96,10 @@ func newFake(t *testing.T) *fakeServer {
 			}
 			w.WriteHeader(202)
 			fmt.Fprint(w, `{"id": "fb-1", "short_id": "API-F1"}`)
+		case "/ingest/v1/profiles/pprof":
+			f.profiles = append(f.profiles, checkInReq{r.URL.RawQuery, map[string]any{"size": len(b), "gzip": len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b}})
+			w.WriteHeader(202)
+			fmt.Fprint(w, `{"accepted": 1, "rejected": []}`)
 		case "/ingest/otlp/v1/traces", "/ingest/otlp/v1/logs":
 			f.otlp[r.URL.Path] = append(f.otlp[r.URL.Path], b)
 			w.WriteHeader(200)
@@ -517,4 +524,57 @@ func TestDisabled(t *testing.T) {
 	if _, err := vaka.Init(vaka.Config{Key: "vk", Endpoint: "vaka.example.com"}); err == nil {
 		t.Error("endpoint without scheme accepted")
 	}
+}
+
+func TestProfiler(t *testing.T) {
+	f := newFake(t)
+	initClient(t, f, nil)
+	stop, err := vaka.StartProfiler(vaka.ProfilerOptions{ChunkDuration: 150 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vaka.StartProfiler(vaka.ProfilerOptions{}); err == nil {
+		t.Error("second profiler started")
+	}
+	var traceLabel string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /work", func(w http.ResponseWriter, r *http.Request) {
+		traceLabel, _ = pprof.Label(r.Context(), "trace_id")
+		end := time.Now().Add(50 * time.Millisecond)
+		x := 0.0
+		for time.Now().Before(end) {
+			x += 1.0001
+		}
+		fmt.Fprint(w, x)
+	})
+	srv := httptest.NewServer(vaka.Middleware(mux))
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/work", nil)
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	stop()
+	if traceLabel != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Errorf("trace label = %q", traceLabel)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.profiles) < 2 {
+		t.Fatalf("profiles uploaded = %d", len(f.profiles))
+	}
+	p := f.profiles[0]
+	if !strings.Contains(p.path, "platform=go") || !strings.Contains(p.path, "release=") || p.body["gzip"] != true {
+		t.Errorf("upload = %v %v", p.path, p.body)
+	}
+	// After stop, a new profiler can start.
+	stop2, err := vaka.StartProfiler(vaka.ProfilerOptions{SampleRate: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop2()
 }
