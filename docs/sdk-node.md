@@ -47,6 +47,7 @@ Vaka.init({ key: 'vk_...', endpoint: 'https://vaka.example.com', release: '2.4.0
 | `flagsCacheTtlMs` | `30000` | Flag evaluations are cached per identity and properties |
 | `beforeSend` | | Change or drop (return `null`) an item |
 | `flushIntervalMs` | `2000` | Batching interval; errors are sent at once |
+| `metricsFlushIntervalMs` | `10000` | How often aggregated [custom metrics](#custom-metrics) are sent |
 | `debug` | `false` | Log to stderr (`VAKA_DEBUG=1` with the preload) |
 
 ## API
@@ -120,6 +121,24 @@ await checkIn('hourly-sync', 'error', { message: 'upstream down' });
 
 Errors captured during a run carry the tag `monitor.check_in_id`, so the incident shows them.
 `checkIn` resolves to `false` instead of throwing when the check-in fails.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets are aggregated in memory and sent every 10 seconds (and on
+`flush()`/`close()`), with the active trace id. Query them with `list_metrics` and `query_metric`;
+see [metrics](metrics.md).
+
+```ts
+import { metrics } from '@hellsoft/vaka-node';
+
+metrics.count('checkout.completed', 1, { tags: { region: 'eu' } });
+metrics.gauge('queue.depth', queue.length);
+metrics.distribution('db.query', ms, { unit: 'millisecond', tags: { table: 'orders' } });
+metrics.set('active.accounts', account.id);   // unique count; hashed by Vaka
+const rows = await metrics.timing('report.build', () => buildReport());   // duration in ms
+```
+
+Keep tag values low-cardinality (no user ids or raw URLs).
 
 ## User feedback
 

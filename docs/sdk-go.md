@@ -26,6 +26,7 @@ go get github.com/ErikHellman/vaka/sdks/go@latest
 | `DisableSessions` | `false` | One session per process for crash-free rates |
 | `InAppInclude` | main module path | Package path prefixes that count as your code |
 | `FlushInterval` | 5 s | Batch interval |
+| `MetricsFlushInterval` | 10 s | How often aggregated [custom metrics](#custom-metrics) are sent |
 | `BeforeSend` | nil | Change or drop (return nil) any item |
 | `Debug` | `false` | Log SDK activity to stderr |
 
@@ -54,6 +55,31 @@ vaka.Go(ctx, func(ctx context.Context) { ... }) // goroutine that reports its pa
 
 Without `WithScope`, these use the client's global scope. Calls on a disabled (no key) or nil
 client are no-ops.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets, aggregated in memory and sent every
+`MetricsFlushInterval` (and on `Flush` / `Shutdown`) as `metric` items.
+
+```go
+eu := vaka.WithTags(map[string]string{"region": "eu"})
+vaka.Count(ctx, "checkout.completed", 1, eu)
+vaka.Gauge(ctx, "queue.depth", 42)
+vaka.Distribution(ctx, "db.query", 12.5, vaka.WithUnit("millisecond"))
+vaka.Set(ctx, "active.accounts", accountID)    // unique members
+
+vaka.Timing(ctx, "report.render", func() {     // duration in ms, unit "millisecond"
+	err = render(ctx)
+})
+```
+
+The same methods exist on `*vaka.Client`. One series per kind, name, unit and tags: counters add
+up, gauges keep the last value plus count/sum/min/max, distributions keep count/sum/min/max and
+up to 1000 samples for percentiles, sets keep up to 1000 unique members. Names are 1 to 200
+letters, digits and `_ . - / :`; invalid names are dropped. Keep tags (up to 20) low-cardinality:
+no user ids or raw URLs. At most 2000 series are buffered between sends. Items carry `Release`,
+`Environment` and the trace id of the span in `ctx`, and go through `BeforeSend`. See
+[custom metrics](metrics.md).
 
 ## Cron jobs (heartbeat monitors)
 

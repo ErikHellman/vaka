@@ -1,0 +1,15 @@
+import * as Vaka from '../../dist/index.mjs';
+Vaka.init({ otel: false, metricsFlushIntervalMs: 60000 });
+Vaka.metrics.count('checkout.completed', 1, { tags: { region: 'eu' } });
+Vaka.metrics.count('checkout.completed', 2, { tags: { region: 'eu' } });
+Vaka.metrics.count('checkout.completed', 1, { tags: { region: 'us' } });
+for (const v of [10, 20, 30]) Vaka.metrics.distribution('db.query', v, { unit: 'millisecond' });
+Vaka.metrics.gauge('queue.depth', 5);
+Vaka.metrics.gauge('queue.depth', 3);
+Vaka.metrics.set('active.accounts', 'a');
+Vaka.metrics.set('active.accounts', 'a');
+Vaka.metrics.set('active.accounts', 'b');
+Vaka.metrics.count('bad name!');
+const r = await Vaka.metrics.timing('job.run', async () => 7);
+console.log('timing=' + r);
+await Vaka.close();
