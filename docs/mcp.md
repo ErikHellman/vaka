@@ -61,6 +61,9 @@ Read (everything a read token can call):
 | `queue_stats` | Queue throughput, processing time, failures and wait time by destination |
 | `detect_performance_issues` | Run the performance issue detectors now (dry run by default) |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
+| `list_profiles` | Recent CPU profiles and profiled time per transaction ([profiling.md](profiling.md)) |
+| `profile_hotspots` | Where CPU time goes: hot functions by self, in-app and total time for a transaction or release |
+| `compare_profile_hotspots` | Functions whose share of CPU time grew or shrank between two releases |
 | `agent_runs` | AI agent runs (one per trace with model calls): duration, agents, models, tool calls and errors, tokens, cost ([ai-agents.md](ai-agents.md)) |
 | `get_agent_run` | One agent run as a readable transcript of agent, model, tool and MCP steps |
 | `tool_failures` | Agent tool calls by tool: calls, errors, error rate, p50/p95, error types, example trace |

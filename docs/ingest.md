@@ -200,6 +200,19 @@ Error, session and event items accept `flags`: the flag values the app used, e.g
 
 See [performance.md](performance.md) for all fields. Error items may carry `trace_id`.
 
+## Profile item (profiling)
+
+Sampled call stacks, in `POST /ingest/v1/profiles` (20 MB per request) or a batch; pprof files go
+to `POST /ingest/v1/profiles/pprof`. Frames are listed once, stacks are frame indices leaf first:
+
+```json
+{"type": "profile", "timestamp": "2026-12-04T10:00:00Z", "interval_ms": 10, "transaction": "GET /api/orders",
+ "frames": [{"function": "JSON.parse"}, {"function": "loadOrders", "filename": "orders.js", "lineno": 42}],
+ "stacks": [[0, 1]], "samples": [{"stack_id": 0, "count": 8}]}
+```
+
+See [profiling.md](profiling.md) for all fields.
+
 ## Feedback item
 
 User feedback ([feedback.md](feedback.md)), sent to `POST /ingest/v1/feedback` as JSON, or as

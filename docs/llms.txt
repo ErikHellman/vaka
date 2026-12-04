@@ -62,7 +62,8 @@ Source links need either `set-commits` (repository) or `set_code_mappings`; owne
 
 "Is it slow?", "which endpoint is slowest?", "did the release make it slower?": `performance_summary`,
 `slow_endpoints`, `web_vitals`, `app_startup`, then `span_breakdown` or `list_slow_traces` +
-`get_trace` for where the time goes, and `compare_release_performance` between releases.
+`get_trace` for where the time goes, and `compare_release_performance` between releases. When the app sends CPU profiles, `profile_hotspots` (with `transaction`) names the function and line
+that use the time, and `compare_profile_hotspots` the code that got more expensive between releases.
 For the backend's dependencies use `db_queries` (slow or repeated SQL), `http_dependencies` (third-party
 and internal APIs), `cache_stats` (hit rate) and `queue_stats` (failures, wait time).
 Performance issues (N+1 queries and API calls, slow queries, consecutive HTTP calls, render-blocking
@@ -120,6 +121,7 @@ autocapture, with linked issues). Outbound links, downloads and form submits are
 - [Grafana: the Vaka data source plugin (query types, alerting, live), Infinity datasource, ClickHouse datasource]({{ENDPOINT}}/docs/grafana.md)
 - [Monitoring: heartbeat (cron), HTTP uptime and TLS expiry monitors, check-ins, incidents]({{ENDPOINT}}/docs/monitoring.md)
 - [Performance tracing: spans, Web Vitals, app start]({{ENDPOINT}}/docs/performance.md)
+- [Profiling: CPU profiles, hot functions, pprof upload]({{ENDPOINT}}/docs/profiling.md)
 - [Custom metrics: counters, gauges, distributions, sets]({{ENDPOINT}}/docs/metrics.md)
 - [Feature flags and experiments]({{ENDPOINT}}/docs/flags.md)
 - [Anomaly detection and scheduled digests]({{ENDPOINT}}/docs/anomalies.md)

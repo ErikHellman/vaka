@@ -40,6 +40,7 @@ mod ownership;
 mod perf;
 mod perfissues;
 mod processor;
+mod profiling;
 mod product;
 mod projects;
 mod query;
@@ -141,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("VAKA_READ_ONLY is set: metadata writes are refused");
     }
     processor::spawn(state.clone(), work_rx);
+    profiling::spawn(state.clone());
     metrics::spawn(state.clone());
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());

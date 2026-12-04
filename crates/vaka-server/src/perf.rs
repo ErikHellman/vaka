@@ -541,8 +541,13 @@ pub async fn span_breakdown(state: &AppState, p: &Principal, a: PerfParams) -> Q
                 "share_of_transaction_time": if total_ms > 0.0 { round(&json!(num(&r["total_ms"]) / total_ms), 3) } else { Value::Null }})
         })
         .collect();
-    Ok(json!({"project": proj.slug, "transaction": tx, "transactions_sampled": n, "avg_transaction_ms": if n > 0.0 { round(&json!(total_ms / n), 1) } else { Value::Null }, "spans": parts,
-        "hint": "Shares can add up to more than 1 when child spans run in parallel."}))
+    let mut out = json!({"project": proj.slug, "transaction": tx, "transactions_sampled": n, "avg_transaction_ms": if n > 0.0 { round(&json!(total_ms / n), 1) } else { Value::Null }, "spans": parts,
+        "hint": "Shares can add up to more than 1 when child spans run in parallel."});
+    if let Some(hot) = crate::profiling::hot_functions_for(state, &proj.id, &tx, w.since, 5).await {
+        out["hot_functions"] = hot;
+        out["hint"] = json!("Shares can add up to more than 1 when child spans run in parallel. `hot_functions` comes from CPU profiles of this transaction: time not explained by child spans is often there (profile_hotspots for more).");
+    }
+    Ok(out)
 }
 
 /// Compare transaction latency, app start and Web Vitals between two releases.

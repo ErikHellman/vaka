@@ -58,6 +58,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/performance/breakdown", get(perf_breakdown))
         .route("/api/v1/projects/{p}/performance/compare", get(perf_compare))
         .route("/api/v1/projects/{p}/traces/{trace_id}", get(get_trace))
+        .route("/api/v1/projects/{p}/profiles", get(list_profiles))
+        .route("/api/v1/projects/{p}/profiles/hotspots", get(profile_hotspots))
+        .route("/api/v1/projects/{p}/profiles/compare", get(compare_profile_hotspots))
         .route("/api/v1/issues/{id}/links", get(list_links).post(add_link))
         .route("/api/v1/issues/{id}/links/{link}", delete(delete_link))
         .route("/api/v1/projects/{p}/analytics/summary", get(analytics_summary))
@@ -364,6 +367,20 @@ async fn perf_traces(State(s): State<AppState>, p: Principal, Path(project): Pat
 
 async fn perf_breakdown(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<PerfQuery>) -> J {
     Ok(Json(crate::perf::span_breakdown(&s, &p, q.params(project)).await?))
+}
+
+async fn list_profiles(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::profiling::HotspotParams>) -> J {
+    q.project = project;
+    Ok(Json(crate::profiling::list_profiles(&s, &p, q).await?))
+}
+
+async fn profile_hotspots(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::profiling::HotspotParams>) -> J {
+    q.project = project;
+    Ok(Json(crate::profiling::hotspots(&s, &p, q).await?))
+}
+
+async fn compare_profile_hotspots(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<crate::profiling::CompareQuery>) -> J {
+    Ok(Json(crate::profiling::compare_query(&s, &p, project, q).await?))
 }
 
 async fn perf_compare(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<PerfQuery>) -> J {
