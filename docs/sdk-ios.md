@@ -144,3 +144,16 @@ VAKA_TEST_ENDPOINT=http://localhost:8080 VAKA_TEST_KEY=vk_... swift test --filte
 ```
 
 See [ingest.md](ingest.md) for the wire format, especially "Native crashes".
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```swift
+Vaka.identify("u_42")                       // also links this install's earlier anonymous events
+Vaka.setUserProperties(["plan": "pro"])
+Vaka.setUserPropertiesOnce(["first_plan": "free"])
+Vaka.incrementUserProperty("logins")
+Vaka.group("company", "acme", ["tier": "gold"]) // later events carry the group; call on each launch
+```

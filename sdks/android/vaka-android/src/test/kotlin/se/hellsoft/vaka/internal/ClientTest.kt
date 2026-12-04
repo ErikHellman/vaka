@@ -138,6 +138,25 @@ class ClientTest {
         assertEquals(store.getString(Client.K_ANON), c.anonId)
     }
 
+    @Test fun profilesAndGroups() {
+        val t = FakeTransport()
+        val c = client(transport = t)
+        c.updateUser("set", mapOf("plan" to "free")) // ignored before identify
+        c.identify("user-9")
+        c.identify("user-9") // unchanged: one identify item
+        c.updateUser("set", mapOf("plan" to "pro"))
+        c.group("company", "acme", mapOf("tier" to "gold"))
+        c.track("invite_sent")
+        c.flush(); c.awaitIdle()
+        val body = t.all()
+        assertEquals(1, Regex("\"type\":\"identify\"").findAll(body).count())
+        assertTrue(body.contains("\"anon_id\":\"${c.anonId}\""))
+        assertTrue(body.contains("\"set\":{\"plan\":\"pro\"}"))
+        assertTrue(!body.contains("\"plan\":\"free\""))
+        assertTrue(body.contains("\"group_type\":\"company\",\"group_id\":\"acme\",\"set\":{\"tier\":\"gold\"}"))
+        assertTrue(body.contains("\"groups\":{\"company\":\"acme\"}"))
+    }
+
     @Test fun breadcrumbsCappedAt100() {
         val t = FakeTransport()
         val c = client(transport = t)

@@ -166,3 +166,15 @@ first; paths below your module root are sent as repository paths (`cart/checkout
 links and suspect commits work. No debug file upload is needed.
 
 See `sdks/go/examples/demo` for a runnable example.
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```go
+vaka.SetUserProperties("u_42", map[string]any{"plan": "pro"})
+vaka.UpdateUser("u_42", vaka.ProfileUpdate{SetOnce: map[string]any{"first_plan": "free"}, Increment: map[string]float64{"seats": 1}})
+vaka.Group(ctx, "company", "acme", map[string]any{"tier": "gold"}) // events tracked with ctx carry the group
+vaka.Track(ctx, "invoice_paid", map[string]any{"amount": 49})
+```

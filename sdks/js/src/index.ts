@@ -84,7 +84,7 @@ export interface Breadcrumb {
 }
 
 export interface Item {
-  type: 'error' | 'event' | 'session' | 'span' | 'metric';
+  type: 'error' | 'event' | 'session' | 'span' | 'metric' | 'user' | 'group' | 'identify';
   [k: string]: unknown;
 }
 
@@ -107,6 +107,7 @@ let queue: Item[] = [];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let crumbs: Breadcrumb[] = [];
 let userId: string | undefined;
+let groups: Record<string, string> = {};
 let tags: Record<string, string> = {};
 let lastUrl = '';
 let backoffUntil = 0;
@@ -186,11 +187,59 @@ export function track(name: string, props?: Props): void {
   enqueue({ type: 'event', name, url: hasWindow ? location.href : undefined, props: clean(props), ...common() });
 }
 
-/** Opt-in user identification. Pass null to clear. */
+/**
+ * Opt-in user identification. Pass null to clear (e.g. on logout). Links this visitor's earlier
+ * anonymous activity to the user, so funnels and retention count one person.
+ */
 export function identify(id: string | null): void {
   const changed = (id || undefined) !== userId;
   userId = id || undefined;
+  if (changed && userId && started) enqueue({ type: 'identify', user_id: userId, timestamp: now() });
   if (changed && started && opts.flags) loadFlags().catch(() => undefined);
+}
+
+export type ProfileValue = string | number | boolean | null;
+
+export interface UserUpdate {
+  /** Overwrite these properties (null removes one). */
+  set?: Record<string, ProfileValue>;
+  /** Set only properties that have no value yet. */
+  setOnce?: Record<string, ProfileValue>;
+  /** Remove these properties. */
+  unset?: string[];
+  /** Add to numeric properties (negative subtracts). */
+  increment?: Record<string, number>;
+}
+
+function profileOps(u: UserUpdate) {
+  return { set: u.set, set_once: u.setOnce, unset: u.unset, increment: u.increment, timestamp: now() };
+}
+
+/** Update the identified user's profile. Ignored until identify() was called. */
+export function updateUser(update: UserUpdate): void {
+  if (!started || !userId) return log('updateUser ignored: call identify() first');
+  enqueue({ type: 'user', user_id: userId, ...profileOps(update) });
+}
+
+/** Set properties on the identified user's profile, e.g. { plan: 'pro' }. */
+export function setUserProperties(props: Record<string, ProfileValue>): void {
+  updateUser({ set: props });
+}
+
+/**
+ * Attach later events to a group (account) such as a company or workspace, and optionally set the
+ * group's properties. Pass null as the id to leave the group.
+ */
+export function group(type: string, id: string | null, properties?: Record<string, ProfileValue>): void {
+  if (!type) return;
+  if (id == null || id === '') {
+    delete groups[type];
+    return;
+  }
+  groups[type] = String(id);
+  if (started && properties && Object.keys(properties).length) {
+    enqueue({ type: 'group', group_type: type, group_id: String(id), set: properties, timestamp: now() });
+  }
 }
 
 export function setTag(key: string, value: string): void {
@@ -406,7 +455,7 @@ export function sessionId(): string | undefined {
 }
 
 function common() {
-  return { release: opts.release, environment: opts.environment, user_id: userId, session_id: sessionId(), flags: activeFlags() };
+  return { release: opts.release, environment: opts.environment, user_id: userId, session_id: sessionId(), flags: activeFlags(), groups: Object.keys(groups).length ? { ...groups } : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -889,6 +938,7 @@ export function _reset(): void {
   flagListeners = [];
   memFlagId = undefined;
   userId = undefined;
+  groups = {};
   tags = {};
   lastUrl = '';
   lastEvent = undefined;

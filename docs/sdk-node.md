@@ -245,3 +245,16 @@ with `--import` and register the hook yourself if you need ESM instrumentation:
 
 Use `node --enable-source-maps`: stacks are already mapped to the original files, and source
 context comes from those files.
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```ts
+Vaka.setUserProperties('u_42', { plan: 'pro' });
+Vaka.updateUser('u_42', { setOnce: { first_plan: 'free' }, increment: { seats: 1 } });
+Vaka.group('company', 'acme', { tier: 'gold' });
+Vaka.track('invoice_paid', { amount: 49 }, { userId: 'u_42', groups: { company: 'acme' } });
+Vaka.identify('u_42', anonIdFromTheClient); // link a mobile install id to the user
+```

@@ -79,6 +79,10 @@ test('captureException, messages, events, flags and trace context', async () => 
   assert.equal(ev.name, 'order_paid');
   assert.deepEqual(ev.props, { amount: 49 });
   assert.equal(ev.user_id, 'user-7');
+  assert.deepEqual(ev.groups, { company: 'acme' });
+  const people = items.filter((i) => ['user', 'group', 'identify'].includes(i.type));
+  assert.deepEqual(people.map((i) => [i.type, i.user_id || i.group_id]), [['user', 'user-7'], ['user', 'user-7'], ['group', 'acme'], ['identify', 'user-7']]);
+  assert.deepEqual([people[0].set, people[1].increment, people[2].set, people[3].anon_id], [{ plan: 'pro' }, { orders: 1 }, { tier: 'gold' }, 'install-1']);
   const flagReqs = v.requests.filter((q) => q.url === '/ingest/v1/flags');
   assert.equal(flagReqs.length, 1, 'second evaluation is cached');
   assert.equal(flagReqs[0].body.distinct_id, 'user-7');

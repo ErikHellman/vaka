@@ -132,6 +132,33 @@ public object Vaka {
         client?.identify(userId)
     }
 
+    /** Sets properties on the identified user's profile (a null value removes one). Call [identify] first. */
+    @JvmStatic
+    public fun setUserProperties(props: Map<String, Any?>) {
+        client?.updateUser("set", props)
+    }
+
+    /** Sets user properties that have no value yet, e.g. the first plan. Call [identify] first. */
+    @JvmStatic
+    public fun setUserPropertiesOnce(props: Map<String, Any?>) {
+        client?.updateUser("set_once", props)
+    }
+
+    /** Adds [by] to a numeric user property (negative subtracts). Call [identify] first. */
+    @JvmStatic @JvmOverloads
+    public fun incrementUserProperty(key: String, by: Double = 1.0) {
+        client?.updateUser("increment", mapOf(key to by))
+    }
+
+    /**
+     * Attributes later events to a group (account) such as a company or workspace, and sets the
+     * group's [props]. Pass a null [id] to leave the group. Not persisted: call it on each launch.
+     */
+    @JvmStatic @JvmOverloads
+    public fun group(type: String, id: String?, props: Map<String, Any?> = emptyMap()) {
+        client?.group(type, id, props)
+    }
+
     /** Sets a tag on later errors; null removes it. */
     @JvmStatic
     public fun setTag(key: String, value: String?) {

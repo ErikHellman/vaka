@@ -149,6 +149,25 @@ public class CoreTests
     }
 
     [Fact]
+    public void ProfilesAndGroupsAreSent()
+    {
+        var (fake, h) = FakeIngest.Init();
+        using (h)
+        {
+            VakaSdk.SetUserProperties("u1", new Dictionary<string, object?> { ["plan"] = "pro" });
+            VakaSdk.IncrementUserProperty("u1", "logins");
+            VakaSdk.Group("company", "acme", new Dictionary<string, object?> { ["tier"] = "gold" });
+            VakaSdk.Track("invite_sent", null, new Dictionary<string, string> { ["company"] = "acme" });
+        }
+        var users = fake.Items("user");
+        Assert.Equal(2, users.Count);
+        Assert.Equal("pro", (string?)users[0]["set"]!["plan"]);
+        Assert.Equal(1.0, (double)users[1]["increment"]!["logins"]!);
+        Assert.Equal("gold", (string?)fake.Items("group").Single()["set"]!["tier"]);
+        Assert.Equal("acme", (string?)fake.Items("event").Single()["groups"]!["company"]);
+    }
+
+    [Fact]
     public async Task ScopesAreIsolatedPerAsyncFlow()
     {
         var (fake, h) = FakeIngest.Init();

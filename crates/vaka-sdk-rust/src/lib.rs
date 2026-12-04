@@ -134,6 +134,7 @@ struct Client {
 struct Scope {
     user_id: Option<String>,
     tags: BTreeMap<String, String>,
+    groups: BTreeMap<String, String>,
     breadcrumbs: Vec<Value>,
 }
 
@@ -486,7 +487,86 @@ pub fn track(name: &str, props: &[(&str, &str)]) {
     }
     let p: Map<String, Value> = props.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
     m.insert("props".into(), Value::Object(p));
+    if let Ok(s) = c.scope.lock() {
+        if !s.groups.is_empty() {
+            m.insert("groups".into(), json!(s.groups));
+        }
+    }
     send(Value::Object(m));
+}
+
+/// Changes to a user or group profile. `set` overwrites (`Value::Null` removes), `set_once` only
+/// fills properties that have no value yet, `unset` removes, `increment` adds to numbers.
+#[derive(Debug, Clone, Default)]
+pub struct ProfileUpdate {
+    pub set: Map<String, Value>,
+    pub set_once: Map<String, Value>,
+    pub unset: Vec<String>,
+    pub increment: BTreeMap<String, f64>,
+}
+
+impl ProfileUpdate {
+    fn fill(self, mut item: Map<String, Value>) -> Value {
+        if !self.set.is_empty() {
+            item.insert("set".into(), Value::Object(self.set));
+        }
+        if !self.set_once.is_empty() {
+            item.insert("set_once".into(), Value::Object(self.set_once));
+        }
+        if !self.unset.is_empty() {
+            item.insert("unset".into(), json!(self.unset));
+        }
+        if !self.increment.is_empty() {
+            item.insert("increment".into(), json!(self.increment));
+        }
+        item.insert("timestamp".into(), json!(now_ms()));
+        Value::Object(item)
+    }
+}
+
+/// Change a user's profile properties.
+pub fn update_user(user_id: &str, update: ProfileUpdate) {
+    if client().is_none() || user_id.is_empty() {
+        return;
+    }
+    let mut m = Map::new();
+    m.insert("type".into(), json!("user"));
+    m.insert("user_id".into(), json!(user_id));
+    send(update.fill(m));
+}
+
+/// Set properties on a user's profile, e.g. `set_user_properties("u_42", json!({"plan": "pro"}))`.
+pub fn set_user_properties(user_id: &str, props: Value) {
+    let set = match props {
+        Value::Object(o) => o,
+        _ => return,
+    };
+    update_user(user_id, ProfileUpdate { set, ..Default::default() });
+}
+
+/// Attribute later events to a group (account) such as a company, and set the group's
+/// properties when `props` is an object: `group("company", Some("acme"), json!({"tier": "gold"}))`.
+/// `None` leaves the group.
+pub fn group(group_type: &str, group_id: Option<&str>, props: Value) {
+    let Some(c) = client() else { return };
+    if group_type.is_empty() {
+        return;
+    }
+    if let Ok(mut s) = c.scope.lock() {
+        match group_id {
+            Some(id) if !id.is_empty() => s.groups.insert(group_type.into(), id.into()),
+            _ => s.groups.remove(group_type),
+        };
+    }
+    if let (Some(id), Value::Object(set)) = (group_id.filter(|i| !i.is_empty()), props) {
+        if !set.is_empty() {
+            let mut m = Map::new();
+            m.insert("type".into(), json!("group"));
+            m.insert("group_type".into(), json!(group_type));
+            m.insert("group_id".into(), json!(id));
+            send(ProfileUpdate { set, ..Default::default() }.fill(m));
+        }
+    }
 }
 
 fn error_item(c: &Client, level: Level, handled: bool, exceptions: Vec<Value>, message: Option<String>) -> Value {

@@ -53,12 +53,13 @@ type Scope struct {
 	tags        map[string]string
 	contexts    map[string]map[string]any
 	flags       map[string]string
+	groups      map[string]string
 	breadcrumbs []Breadcrumb
 }
 
 // NewScope returns an empty scope.
 func NewScope() *Scope {
-	return &Scope{tags: map[string]string{}, contexts: map[string]map[string]any{}, flags: map[string]string{}}
+	return &Scope{tags: map[string]string{}, contexts: map[string]map[string]any{}, flags: map[string]string{}, groups: map[string]string{}}
 }
 
 // Clone copies the scope; changes to the copy do not affect the original.
@@ -69,6 +70,7 @@ func (s *Scope) Clone() *Scope {
 	n.userID = s.userID
 	maps.Copy(n.tags, s.tags)
 	maps.Copy(n.flags, s.flags)
+	maps.Copy(n.groups, s.groups)
 	for k, v := range s.contexts {
 		n.contexts[k] = maps.Clone(v)
 	}
@@ -108,6 +110,18 @@ func (s *Scope) SetContext(name string, values map[string]any) {
 func (s *Scope) SetFlag(key string, value any) {
 	s.mu.Lock()
 	s.flags[key] = fmt.Sprint(value)
+	s.mu.Unlock()
+}
+
+// SetGroup attributes events from this scope to a group (account) such as a company or
+// workspace: SetGroup("company", "acme"). An empty id removes the group.
+func (s *Scope) SetGroup(groupType, id string) {
+	s.mu.Lock()
+	if id == "" {
+		delete(s.groups, groupType)
+	} else {
+		s.groups[groupType] = id
+	}
 	s.mu.Unlock()
 }
 
@@ -157,6 +171,18 @@ func (s *Scope) apply(item map[string]any, withBreadcrumbs bool) {
 			}
 		}
 		item["flags"] = f
+	}
+	if len(s.groups) > 0 && item["type"] == "event" {
+		g, _ := item["groups"].(map[string]string)
+		if g == nil {
+			g = map[string]string{}
+		}
+		for k, v := range s.groups {
+			if _, ok := g[k]; !ok {
+				g[k] = v
+			}
+		}
+		item["groups"] = g
 	}
 	if item["type"] != "error" {
 		return

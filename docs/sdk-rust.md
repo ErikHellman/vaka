@@ -103,3 +103,14 @@ binaries, the SDK sends instruction addresses and the binary's build id; upload 
 binary or its debug file with `vaka upload debug-files`.
 
 See `crates/vaka-sdk-rust/examples/demo.rs` for a runnable example.
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```rust
+vaka_sdk::set_user_properties("u_42", serde_json::json!({"plan": "pro"}));
+vaka_sdk::update_user("u_42", vaka_sdk::ProfileUpdate { increment: std::collections::BTreeMap::from([("seats".to_string(), 1.0)]), ..Default::default() });
+vaka_sdk::group("company", Some("acme"), serde_json::json!({"tier": "gold"})); // later events carry the group
+```
