@@ -61,6 +61,12 @@ Read (everything a read token can call):
 | `queue_stats` | Queue throughput, processing time, failures and wait time by destination |
 | `detect_performance_issues` | Run the performance issue detectors now (dry run by default) |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
+| `agent_runs` | AI agent runs (one per trace with model calls): duration, agents, models, tool calls and errors, tokens, cost ([ai-agents.md](ai-agents.md)) |
+| `get_agent_run` | One agent run as a readable transcript of agent, model, tool and MCP steps |
+| `tool_failures` | Agent tool calls by tool: calls, errors, error rate, p50/p95, error types, example trace |
+| `llm_usage` | Model tokens and cost by model, agent, provider, operation, release, service or environment, optionally over time |
+| `mcp_server_summary` | MCP server traffic per method and tool / resource / prompt: calls, errors, latency, sessions |
+| `get_ai_settings` | Prompt capture setting and model prices |
 | `get_code_mappings` | How stack paths map to repository paths |
 | `list_issue_events` | Recent individual events for an issue |
 | `get_event` | One event in full |
@@ -98,6 +104,8 @@ Read (everything a read token can call):
 | `get_grouping_rules` | The project's fingerprint and stack trace rules, parsed ([grouping](grouping.md)) |
 | `preview_grouping` | Which issue a stored event would join under the saved or proposed rules |
 | `list_issue_fingerprints` | Fingerprints that make up an issue; which can be unmerged |
+| `get_ingest_settings` | Inbound filters, sample rates and spike protection ([filtering](filtering.md)) |
+| `ingest_stats` | Accepted, filtered, sampled, spike-dropped, rate-limited and invalid items per type |
 | `list_feedback` | User feedback with sentiment, topics and linked issue; filters for status, sentiment, topic, release, flag, issue, user, screenshots and text ([feedback](feedback.md)) |
 | `get_feedback` | One feedback item with its screenshots as images |
 | `list_replays` | Session replays with duration, pages, clicks, rage/dead clicks and errors; filter by issue, user, session, release, URL ([replay](replay.md)) |
@@ -113,6 +121,7 @@ Write:
 | --- | --- |
 | `create_project` | Create a project and its ingest key (all-project write token) |
 | `update_project` | Rename a project or change its platform (write token for the project) |
+| `update_ai_settings` | Set model prices for cost; admins can turn prompt/completion capture on |
 | `create_flag` / `update_flag` / `delete_flag` | Create, roll out, kill or retarget a feature flag |
 | `create_experiment` | Save a flag + goal experiment |
 | `create_cohort` / `delete_cohort` | Save or remove a behavioral cohort (usable as `{"cohort": name}` in any analytics filter) |
@@ -127,6 +136,7 @@ Write:
 | `set_code_mappings` | Replace the stack path → repository path mappings |
 | `set_grouping_rules` | Replace the grouping rules (fingerprint rules, stack trace in-app rules) |
 | `merge_issues` / `unmerge_issue` | Merge issues into one; split a merged-in fingerprint back out |
+| `update_ingest_settings` | Change inbound filters, sample rates and spike protection |
 | `apply_ownership_rules` | Re-apply ownership rules to open issues |
 | `comment_issue` | Add a Markdown comment, e.g. root cause and a link to the fix |
 | `create_monitor` / `update_monitor` / `delete_monitor` | Manage heartbeat (cron), HTTP and TLS monitors; `update_monitor` with `paused_until` pauses or resumes ([monitoring](monitoring.md)) |
@@ -163,6 +173,7 @@ releases, issues, error rate and logs around the incident's start.
 - "How much revenue did each campaign bring in last month?"
 - "How far has 2.4.0 rolled out? Is anyone still on 2.2?"
 - "These five 'connection refused' issues are the same problem. Group them as one from now on and merge the existing ones."
+- "Stop storing ResizeObserver errors and keep only 20% of traces." / "Why did yesterday's events drop?" (uses `ingest_stats`)
 - "Who probably broke checkout in 2.4.0? Look at the suspect commits on the top new issue."
 - "The nightly backup monitor is down. Why?" (uses `get_incident`).
 - "Add a heartbeat monitor for our hourly sync job and text me when it misses a run."
