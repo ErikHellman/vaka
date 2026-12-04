@@ -61,6 +61,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/performance/timeseries", get(perf_timeseries))
         .route("/api/v1/projects/{p}/sessions/timeseries", get(sessions_timeseries))
         .route("/api/v1/projects/{p}/analytics/breakdown", get(analytics_breakdown))
+        .route("/api/v1/projects/{p}/analytics/frustration", get(analytics_frustration))
         .route("/api/v1/projects/{p}/explain-spike", get(explain_spike))
         .route("/api/v1/projects/{p}/analytics/funnel", get(analytics_funnel))
         .route("/api/v1/projects/{p}/analytics/retention", get(analytics_retention))
@@ -756,6 +757,12 @@ async fn analytics_breakdown(State(s): State<AppState>, p: Principal, Path(proje
     Ok(Json(query::analytics_breakdown(&s, &p, a, &dim, limit).await?))
 }
 
+async fn analytics_frustration(State(s): State<AppState>, p: Principal, Path(project): Path<String>, RawQuery(raw): RawQuery) -> J {
+    let (a, extra) = analytics_params(project, raw);
+    let limit = extra.get("limit").and_then(|l| l.parse().ok());
+    Ok(Json(crate::autocapture::frustration_signals(&s, &p, a, extra.get("signal").map(|x| x.as_str()), limit).await?))
+}
+
 // ---------------------------------------------------------------------------
 // Product analytics
 // ---------------------------------------------------------------------------
@@ -1165,7 +1172,7 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
                     .map_err(|e| anyhow::anyhow!(e))?
                     .map_err(|e| {
                         ApiError::bad(format!(
-                            "not a supported debug file (Mach-O/dSYM, ELF, PE/PDB): {e}"
+                            "not a supported debug file (Mach-O/dSYM, ELF, PE/PDB, Breakpad .sym): {e}"
                         ))
                     })?;
             if objects.is_empty() {

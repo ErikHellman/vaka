@@ -1,4 +1,4 @@
-# Event attachments
+# Event attachments and minidumps
 
 An app can upload files next to an error event: the tail of a log file, a config file, a small
 data file that reproduces the bug. Agents read text attachments inline with `get_attachment`, so
@@ -39,6 +39,46 @@ Send only what you need: trim logs to the last few hundred lines.
 
 A file is text when it is valid UTF-8 without NUL bytes; anything else is binary and is only
 available as a download.
+
+## Native crash minidumps
+
+Apps that crash in native code (C, C++, Rust, Electron, Qt, games) can send minidumps from
+Crashpad, Breakpad, Electron's `crashReporter` or any other writer of the `MDMP` format. Point the
+crash reporter's upload URL at:
+
+```
+{{ENDPOINT}}/ingest/v1/minidump?key=<ingest key>
+```
+
+The endpoint takes the standard Breakpad/Crashpad upload form:
+
+- `upload_file_minidump`: the dump (any file part starting with `MDMP` also works). Up to 50 MB
+  (`VAKA_MINIDUMP_MAX_MB`); gzip-compressed bodies (`Content-Encoding: gzip`) are accepted.
+- Text fields are annotations. `release` (or Crashpad's `prod` + `ver`, giving `prod@ver`),
+  `environment`, `user_id`, `session_id` and `event_id` fill the event; the rest become tags.
+  Crashpad's simple annotations inside the dump become tags too.
+- Other file parts are stored as attachments of the same event.
+- The answer is `200` with the event id as plain text, which is what Crashpad keeps as the report id.
+
+Vaka stores the dump, then stack-walks the crashing thread within a few seconds and creates an
+ordinary fatal error event with that id: the exception type is the crash reason
+(`EXCEPTION_ACCESS_VIOLATION_READ`, `SIGSEGV / SEGV_MAPERR`, ...), frames[0] is the crash site, and
+the event's debug images are the loaded modules. It groups into issues, alerts and release health
+like any other crash. The dump itself is listed as an attachment with `kind: minidump`; if it can't be
+walked, the event still arrives (type `Minidump`) and the attachment shows `processing_error`.
+
+### Symbols
+
+Upload the debug files of each build with `vaka upload debug-files` (or `POST
+/api/v1/projects/{p}/artifacts` with `kind=native`):
+
+- Breakpad `.sym` files (from `dump_syms`) give function names, lines and, through their
+  `STACK CFI`/`STACK WIN` records, the best stack walks for frames without frame pointers.
+- ELF debug files, dSYMs and PDBs symbolicate frames by address, as for other native crashes.
+
+Without any debug files the stack walk falls back to frame pointers and stack scanning and frames
+show addresses and module names only. Uploading symbols later is fine: events are symbolicated again
+when they are read.
 
 ## Privacy
 
