@@ -250,10 +250,11 @@ async fn single_kind(
         "sessions" => "session",
         "events" => "event",
         "spans" => "span",
+        "metrics" => "metric",
         other => {
             return Err(IngestError(
                 StatusCode::NOT_FOUND,
-                format!("unknown ingest endpoint `{other}`: use errors, sessions, events, spans or batch"),
+                format!("unknown ingest endpoint `{other}`: use errors, sessions, events, spans, metrics or batch"),
             ))
         }
     };
@@ -432,12 +433,20 @@ async fn accept_items(
             }
             continue;
         }
+        if raw.get("type").and_then(|t| t.as_str()) == Some("metric") {
+            // Aggregated in memory and written by the metrics flusher, not the work queue.
+            match crate::metrics::accept(project, raw) {
+                Ok(()) => accepted += 1,
+                Err(error) => rejected.push(Rejected { index, error }),
+            }
+            continue;
+        }
         let item: Item = match serde_json::from_value(raw) {
             Ok(i) => i,
             Err(e) => {
                 rejected.push(Rejected {
                     index,
-                    error: format!("invalid item: {e} (each item needs \"type\": \"error\" | \"session\" | \"event\" | \"span\" | \"feedback\")"),
+                    error: format!("invalid item: {e} (each item needs \"type\": \"error\" | \"session\" | \"event\" | \"span\" | \"metric\" | \"feedback\")"),
                 });
                 continue;
             }

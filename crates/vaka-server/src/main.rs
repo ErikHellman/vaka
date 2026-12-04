@@ -21,6 +21,7 @@ mod insights;
 mod live;
 mod maintenance;
 mod mcp;
+mod metrics;
 mod migrate_db;
 mod models;
 mod netguard;
@@ -131,6 +132,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("VAKA_READ_ONLY is set: metadata writes are refused");
     }
     processor::spawn(state.clone(), work_rx);
+    metrics::spawn(state.clone());
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
     alerts::spawn_digest_scheduler(state.clone());
@@ -202,6 +204,8 @@ async fn main() -> anyhow::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
+    // Metrics are aggregated in memory: write what is buffered before exiting.
+    metrics::flush(&state).await;
     Ok(())
 }
 

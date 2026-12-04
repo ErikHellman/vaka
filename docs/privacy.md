@@ -69,7 +69,8 @@ curl -X DELETE -H "Authorization: Bearer $VAKA_TOKEN" {{ENDPOINT}}/api/v1/projec
 or use the MCP tool `delete_user_data`. This removes the user's errors, events, sessions and feedback (matched by user id or
 contact email, with screenshots) and
 is recorded in the audit log. Data sent without `identify` is not linked to a user id and cannot be
-looked up per person.
+looked up per person. [Custom metrics](metrics.md) carry no user ids (set members are stored only
+as one-way hashes), so there is nothing per person to delete in them.
 
 ## Where data lives
 

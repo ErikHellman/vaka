@@ -114,6 +114,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/users/invite", post(invite_user))
         .route("/api/v1/users/{id}", patch(update_user).delete(delete_user))
         .route("/api/v1/openapi.json", get(|| async { Json(crate::openapi::spec()) }))
+        .merge(crate::metrics::api_router())
 }
 
 async fn list_feedback(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::feedback::ListParams>) -> J {

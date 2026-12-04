@@ -58,6 +58,10 @@ For trends over time (when did it start, did the fix work, latency per hour) use
 (`group_by=issue` or `release`), `performance_timeseries` and `sessions_timeseries` (crash-free rate per
 release over time).
 
+Custom metrics the app sends (orders, queue depth, cache latency, active accounts): `list_metrics`
+for names, kinds and tag keys, then `query_metric` (`group_by` a tag, `include_traces` to tie a bad
+minute to traces and issues).
+
 ## Feature flags and experiments
 
 `list_flags`, `create_flag`, `update_flag` (rollout, kill switch, forced variant). "Is the new
@@ -88,6 +92,7 @@ filter to any analytics tool, or `breakdown: "cohort:<name>"` to a funnel.
 - [Grafana: the Vaka data source plugin (query types, alerting, live), Infinity datasource, ClickHouse datasource]({{ENDPOINT}}/docs/grafana.md)
 - [Monitoring: heartbeat (cron), HTTP uptime and TLS expiry monitors, check-ins, incidents]({{ENDPOINT}}/docs/monitoring.md)
 - [Performance tracing: spans, Web Vitals, app start]({{ENDPOINT}}/docs/performance.md)
+- [Custom metrics: counters, gauges, distributions, sets]({{ENDPOINT}}/docs/metrics.md)
 - [Feature flags and experiments]({{ENDPOINT}}/docs/flags.md)
 - [Anomaly detection and scheduled digests]({{ENDPOINT}}/docs/anomalies.md)
 - [OpenTelemetry: OTLP traces and logs from any backend]({{ENDPOINT}}/docs/opentelemetry.md)
