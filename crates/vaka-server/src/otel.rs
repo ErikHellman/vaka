@@ -576,7 +576,7 @@ mod tests {
     use super::*;
 
     fn proj() -> ProjectInfo {
-        ProjectInfo { id: "p1".into(), slug: "web".into(), name: "Web".into(), platform: "node".into(), retention_days: 30, scrub_enabled: false, scrub_fields: String::new() }
+        ProjectInfo { id: "p1".into(), slug: "web".into(), name: "Web".into(), platform: "node".into(), retention_days: 30, scrub_enabled: false, scrub_fields: String::new(), ..Default::default() }
     }
 
     fn sample_traces() -> Value {

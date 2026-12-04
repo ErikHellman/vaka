@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn rows_and_ratings() {
-        let proj = ProjectInfo { id: "p".into(), slug: "s".into(), name: "n".into(), platform: "javascript".into(), retention_days: 30, scrub_enabled: true, scrub_fields: String::new() };
+        let proj = ProjectInfo { id: "p".into(), slug: "s".into(), name: "n".into(), platform: "javascript".into(), retention_days: 30, scrub_enabled: true, scrub_fields: String::new(), ..Default::default() };
         let item: SpanItem = serde_json::from_value(json!({"trace_id": "ABC", "name": "GET /a/42", "op": "http.server", "start": 1000.0, "end": 1000.25, "http": {"status_code": 503}})).unwrap();
         let r = span_row(&proj, &item, 0).unwrap();
         assert_eq!((r.trace_id.as_str(), r.name.as_str(), r.transaction.as_str(), r.status.as_str(), r.is_root), ("abc", "GET /a/:id", "GET /a/:id", "error", 1));

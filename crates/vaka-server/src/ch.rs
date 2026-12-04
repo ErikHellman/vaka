@@ -318,6 +318,37 @@ ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_conversation String DEFAULT '';
 ALTER TABLE spans ADD COLUMN IF NOT EXISTS mcp_method LowCardinality(String) DEFAULT '';
 ALTER TABLE spans ADD COLUMN IF NOT EXISTS mcp_target String DEFAULT '';
 ALTER TABLE spans ADD COLUMN IF NOT EXISTS mcp_session String DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS replay_segments (
+    project_id LowCardinality(String),
+    replay_id String,
+    session_id String,
+    segment UInt32,
+    start_ts DateTime64(3, 'UTC'),
+    end_ts DateTime64(3, 'UTC'),
+    received_at DateTime64(3, 'UTC'),
+    trigger LowCardinality(String),
+    bytes UInt32,
+    event_count UInt32,
+    has_full_snapshot UInt8,
+    urls Array(String),
+    clicks UInt32,
+    rage_clicks UInt32,
+    dead_clicks UInt32,
+    error_event_ids Array(String),
+    user_id String,
+    release String,
+    environment LowCardinality(String),
+    browser LowCardinality(String),
+    os_name LowCardinality(String),
+    device_type LowCardinality(String),
+    country LowCardinality(String),
+    viewport String,
+    retention_days UInt16
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(start_ts)
+ORDER BY (project_id, replay_id, segment)
+TTL toDateTime(start_ts) + toIntervalDay(retention_days);
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and
