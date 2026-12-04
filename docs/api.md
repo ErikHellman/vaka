@@ -59,6 +59,19 @@ A resolved issue that receives a new event is reopened and marked as a regressio
 `regression` alerts). With `resolved_in_release`, events from releases first seen before that
 release don't count (old clients still crashing are expected).
 
+## Grouping
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/grouping` | Grouping rules text, parsed rules and problems ([grouping](grouping.md)) |
+| `PUT /projects/{p}/grouping` | `{"rules": "..."}` replaces the rules (rejected as a whole if a line is invalid) |
+| `POST /projects/{p}/grouping/preview` | `{"event_id", "rules"?}`: fingerprint, matched rule and the issue a stored event would join |
+| `POST /issues/{id}/merge` | `{"issues": ["WEB-3", ...]}` merges those issues into `{id}` |
+| `GET /issues/{id}/fingerprints` | Fingerprints in an issue with event counts; `can_unmerge` for merged-in ones |
+| `POST /issues/{id}/unmerge` | `{"fingerprint"}` moves that fingerprint's events back to its original issue |
+
+Merged issues have status `merged` and `merged_into`; `status=all` lists leave them out.
+
 ## Performance
 
 See [performance.md](performance.md) for spans and the query parameters.
