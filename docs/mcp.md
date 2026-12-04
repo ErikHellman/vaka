@@ -198,6 +198,15 @@ releases, issues, error rate and logs around the incident's start.
 - "The nightly backup monitor is down. Why?" (uses `get_incident`).
 - "Add a heartbeat monitor for our hourly sync job and text me when it misses a run."
 - "Watch https://shop.example.com/health every minute and tell Slack when it's down or the certificate is about to expire."
+- "Replay what the user did before WEB-42 and write repro steps." (uses `list_replays`, `get_replay`)
+- "Which function got slower in the API between 2.3.0 and 2.4.0?" (uses `compare_profile_hotspots`)
+- "Is checkout doing N+1 queries? Which SQL is slowest?" (uses `list_issues kind=performance`, `db_queries`)
+- "Why did the support agent fail last night, and what did it cost this week?" (uses `agent_runs`, `get_agent_run`, `llm_usage`)
+- "Alert me when average queue depth over 5 minutes goes above 1000." (a `metric_threshold` alert rule)
+- "Which buttons do users rage-click on, and do they hit errors?" (uses `frustration_signals`)
+- "Which companies on the pro plan stopped using reports this month?" (group analytics)
+- "Export last week's checkout events as Parquet." (uses `export_data`)
+- "How much disk do debug files use, and what would a cleanup delete?" (uses `storage_usage`, `cleanup_storage`)
 - "Set up Vaka for this repository" (uses `create_project` and `get_install_instructions`).
 
 A typical bug-fix loop: `list_issues` → `get_issue` (read the stack and breadcrumbs, open the
