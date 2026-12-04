@@ -230,6 +230,13 @@ batch.
 Files for an error event (logs, config) go to `POST /ingest/v1/attachments` as
 `multipart/form-data` with an `event_id` field and file parts: see [attachments](attachments.md).
 
+## Minidumps
+
+Native crash dumps from Crashpad, Breakpad or Electron's `crashReporter` go to
+`POST /ingest/v1/minidump?key=...` in the Breakpad upload form (`upload_file_minidump` part plus
+annotation fields). Vaka stack-walks them into fatal error events: see
+[attachments](attachments.md#native-crash-minidumps).
+
 ## Privacy guarantees
 
 - Web visitors are counted with a daily rotating salted hash of IP + User-Agent + project; the salt

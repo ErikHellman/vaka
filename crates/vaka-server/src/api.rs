@@ -1090,7 +1090,7 @@ async fn upload_artifact(State(s): State<AppState>, p: Principal, Path(project):
                     .map_err(|e| anyhow::anyhow!(e))?
                     .map_err(|e| {
                         ApiError::bad(format!(
-                            "not a supported debug file (Mach-O/dSYM, ELF, PE/PDB): {e}"
+                            "not a supported debug file (Mach-O/dSYM, ELF, PE/PDB, Breakpad .sym): {e}"
                         ))
                     })?;
             if objects.is_empty() {
