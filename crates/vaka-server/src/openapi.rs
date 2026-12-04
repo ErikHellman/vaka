@@ -18,7 +18,7 @@ pub fn spec() -> Value {
     let p = ("p", "path", true);
     let id = ("id", "path", true);
     let since = ("since", "query", false);
-    json!({
+    let mut spec = json!({
         "openapi": "3.1.0",
         "info": {"title": "Vaka integration API", "version": env!("CARGO_PKG_VERSION"), "description": "Query crashes, release health and analytics; triage issues. Authenticate with `Authorization: Bearer <api token>`. `p` is a project slug or id; issues accept ids or short ids like WEB-12. Times accept relative values (30m, 24h, 7d) or RFC 3339."},
         "servers": [{"url": "/"}],
@@ -81,6 +81,7 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/errors/timeseries": {"get": op("Errors per bucket: errors, unhandled, fatal, users, issues; group_by issue|release|level|environment|exception_type|platform|os|browser|country", &[p, since, ("until", "query", false), ("interval", "query", false), ("fill", "query", false), ("group_by", "query", false), ("limit", "query", false), ("issue", "query", false), ("level", "query", false), ("release", "query", false), ("environment", "query", false), ("exception_type", "query", false), ("handled", "query", false)], None)},
             "/api/v1/projects/{p}/sessions/timeseries": {"get": op("Sessions, users and crash-free rates per bucket; group_by release|environment|platform", &[p, since, ("until", "query", false), ("interval", "query", false), ("fill", "query", false), ("group_by", "query", false), ("limit", "query", false), ("release", "query", false), ("environment", "query", false)], None)},
             "/api/v1/projects/{p}/analytics/breakdown": {"get": op("Top values of a dimension", &[p, ("dimension", "query", true), since, ("until", "query", false), ("limit", "query", false), ("type", "query", false), ("filter", "query", false)], None)},
+            "/api/v1/projects/{p}/analytics/frustration": {"get": op("Rage and dead clicks by page and element selector, with linked issues (browser SDK autocapture)", &[p, since, ("until", "query", false), ("signal", "query", false), ("filter", "query", false), ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/analytics/funnel": {"get": op("Funnel conversion through ordered steps (repeat `step=event|dimension:value`)", &[p, ("step", "query", true), ("window", "query", false), ("breakdown", "query", false), ("identity", "query", false), since, ("until", "query", false), ("filter", "query", false), ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/analytics/retention": {"get": op("Cohort retention by day or week", &[p, ("start", "query", false), ("return", "query", false), ("period", "query", false), ("periods", "query", false), ("identity", "query", false), since, ("until", "query", false), ("filter", "query", false)], None)},
             "/api/v1/projects/{p}/analytics/paths": {"get": op("Common paths after or before a page, screen or event", &[p, ("from", "query", false), ("direction", "query", false), ("depth", "query", false), ("identity", "query", false), since, ("until", "query", false), ("filter", "query", false), ("limit", "query", false)], None)},
@@ -107,7 +108,7 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/monitors/{slug}/checks": {"get": op("Check results, newest first", &[p, ("slug", "path", true), since, ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/incidents": {"get": op("Monitor incidents (downtime periods)", &[p, ("monitor", "query", false), ("status", "query", false), since, ("limit", "query", false)], None)},
             "/api/v1/incidents/{id}": {"get": op("Get an incident", &[id], None), "patch": op("Acknowledge an incident", &[id], Some("{acknowledged: bool}"))},
-            "/api/v1/alert-rules": {"get": op("List alert rules", &[], None), "post": op("Create alert rule", &[], Some("{project?, trigger: new_issue|regression|spike|threshold|issue_resolved|issue_assigned|issue_commented|release_created|perf_regression|digest|new_feedback|monitor_down|monitor_up, channel: webhook|slack|email|sms|github_dispatch|github_issue, target, secret?, threshold?, filters?, max_per_hour?, schedule?: {frequency: daily|weekly, hour, weekday?, timezone?}, name?}"))},
+            "/api/v1/alert-rules": {"get": op("List alert rules", &[], None), "post": op("Create alert rule", &[], Some("{project?, trigger: new_issue|regression|spike|threshold|issue_resolved|issue_assigned|issue_commented|release_created|perf_regression|digest|new_feedback|monitor_down|monitor_up|ai_spend|tool_error_rate, channel: webhook|slack|email|sms|github_dispatch|github_issue, target, secret?, threshold?, filters?, max_per_hour?, schedule?: {frequency: daily|weekly, hour, weekday?, timezone?}, name?}"))},
             "/api/v1/alert-rules/{id}": {"patch": op("Update alert rule", &[id], Some("{name?, target?, secret?, threshold?, enabled?, filters?, max_per_hour?, schedule?}")), "delete": op("Delete alert rule", &[id], None)},
             "/api/v1/alert-rules/{id}/test": {"post": op("Send a test notification", &[id], None)},
             "/api/v1/alert-rules/{id}/deliveries": {"get": op("Recent deliveries (status, attempts, next retry)", &[id, ("payload", "query", false), ("limit", "query", false)], None)},
@@ -137,5 +138,9 @@ pub fn spec() -> Value {
             "/api/v1/attachments/{id}": {"get": op("Attachment metadata, with text content inline (head or tail)", &[id, ("max_bytes", "query", false), ("part", "query", false)], None)},
             "/api/v1/attachments/{id}/download": {"get": op("Attachment bytes (as a download)", &[id], None)},
         }
-    })
+    });
+    for (path, v) in crate::agents::openapi_paths(p, op) {
+        spec["paths"][path] = v;
+    }
+    spec
 }

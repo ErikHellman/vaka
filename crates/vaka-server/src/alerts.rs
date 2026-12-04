@@ -24,6 +24,8 @@ pub const TRIGGERS: &[&str] = &[
     "monitor_up",
     "tls_expiring",
     "ingest_spike",
+    "ai_spend",
+    "tool_error_rate",
 ];
 pub const CHANNELS: &[&str] = &["webhook", "slack", "email", "sms", "github_dispatch", "github_issue"];
 const SPIKE_COOLDOWN_MS: i64 = 6 * 3_600_000;
@@ -81,7 +83,7 @@ pub fn rule_from_row(r: &sqlx::any::AnyRow) -> Rule {
 
 pub const RULE_COLS: &str = "id, project_id, name, trigger, channel, target, secret, threshold, enabled, filters, max_per_hour, schedule, created_at";
 
-pub const FILTER_KEYS: &[&str] = &["environment", "min_level", "release", "owner", "unhandled_only", "tags", "mention", "sentiment", "topic", "linked_to_issue", "has_screenshot", "monitors", "monitor_kind"];
+pub const FILTER_KEYS: &[&str] = &["environment", "min_level", "release", "owner", "unhandled_only", "tags", "mention", "sentiment", "topic", "linked_to_issue", "has_screenshot", "monitors", "monitor_kind", "unit", "tool", "min_calls"];
 
 /// Check rule filters; returns a description of the problem for invalid filters.
 pub fn validate_filters(f: &Value) -> Result<(), String> {
@@ -117,7 +119,9 @@ pub fn validate_filters(f: &Value) -> Result<(), String> {
                     return Err("monitors must be a monitor slug or a list of slugs".into());
                 }
             }
-            "unhandled_only" | "tags" | "min_level" | "linked_to_issue" | "has_screenshot" => {}
+            "min_calls" if !v.as_i64().is_some_and(|n| n >= 1) => return Err("min_calls must be a positive integer".into()),
+            "unit" if !matches!(v.as_str(), Some("usd" | "tokens")) => return Err("unit must be usd or tokens".into()),
+            "unhandled_only" | "tags" | "min_level" | "linked_to_issue" | "has_screenshot" | "min_calls" => {}
             _ if !v.is_string() => return Err(format!("{k} must be a string")),
             _ => {}
         }
@@ -664,6 +668,16 @@ async fn send(state: &AppState, rule: &Rule, secret: &str, trigger: &str, issue_
             let text = format!("{}\n\n{}\n", monitor_text(t, payload), payload["url"].as_str().unwrap_or(""));
             resend(state, key, &rule.target, &format!("[Vaka] {}", monitor_text(t, payload)), &text).await
         }
+        ("github_issue", t) if crate::agents::is_alert_trigger(t) => Err(anyhow::anyhow!("the github_issue channel does not support {t}; use github_dispatch or a webhook")),
+        ("slack", t) if crate::agents::is_alert_trigger(t) => {
+            send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&crate::agents::alert_text(t, payload)), payload["api_url"].as_str().unwrap_or("")), "unfurl_links": false})).await
+        }
+        ("email", t) if crate::agents::is_alert_trigger(t) => {
+            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
+            let line = crate::agents::alert_text(t, payload);
+            let text = format!("{line}\n\n{}\n\n{}\n", payload["api_url"].as_str().unwrap_or(""), serde_json::to_string_pretty(&payload["details"]).unwrap_or_default());
+            resend(state, key, &rule.target, &format!("[Vaka] {line}"), &text).await
+        }
         ("github_issue", "new_feedback") => Err(anyhow::anyhow!("the github_issue channel does not support new_feedback; use github_dispatch or a webhook")),
         ("slack", "ingest_spike") => send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&ingest_spike_text(payload)), payload["url"].as_str().unwrap_or("")), "unfurl_links": false})).await,
         ("email", "ingest_spike") => {
@@ -705,6 +719,11 @@ pub fn spawn_delivery_worker(state: AppState) {
             if n % 2 == 0 {
                 if let Err(e) = check_thresholds(&state).await {
                     tracing::warn!("threshold alerts failed: {e:#}");
+                }
+            }
+            if n % 10 == 3 {
+                if let Err(e) = crate::agents::check_alerts(&state).await {
+                    tracing::warn!("AI alerts failed: {e:#}");
                 }
             }
             if n % 20 == 1 {
@@ -1603,6 +1622,12 @@ pub async fn test_rule(state: &AppState, rule_id: &str) -> anyhow::Result<String
             true,
         )
         .await?;
+        if !sent.is_empty() {
+            return Ok(sent.join("; "));
+        }
+    }
+    if crate::agents::is_alert_trigger(&rule.trigger) {
+        let sent = crate::agents::eval_rule(state, &rule, &crate::secretbox::open(&row.s("secret"))?, true).await?;
         if !sent.is_empty() {
             return Ok(sent.join("; "));
         }

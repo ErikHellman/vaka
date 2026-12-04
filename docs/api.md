@@ -59,6 +59,20 @@ A resolved issue that receives a new event is reopened and marked as a regressio
 `regression` alerts). With `resolved_in_release`, events from releases first seen before that
 release don't count (old clients still crashing are expected).
 
+## AI agents and MCP
+
+See [ai-agents.md](ai-agents.md). All take `since`, `until`, `environment`, `release`, `service`.
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/agents/runs` | Agent runs: duration, agents, models, `llm_calls`, `tool_calls`, `tool_errors`, tokens, `cost_usd` (`agent`, `model`, `tool`, `conversation`, `errors_only`, `sort`: recent\|cost\|tokens\|duration\|errors\|tool_calls) |
+| `GET /projects/{p}/agents/runs/{trace_id}` | One run: `transcript`, `steps`, `summary`, `errors` |
+| `GET /projects/{p}/agents/tools` | Tool calls by tool and service: calls, errors, `error_rate`, p50/p95, `error_types` (`tool`, `agent`, `min_count`, `sort`) |
+| `GET /projects/{p}/agents/usage` | Tokens and cost of model calls; `group_by` model\|agent\|provider\|operation\|release\|service\|environment; `interval` adds `series` |
+| `GET /projects/{p}/agents/mcp` | MCP traffic per method and target (`side`: server\|client\|all) |
+| `GET /projects/{p}/agents/settings` | `capture_content` and `prices` |
+| `PATCH /projects/{p}/agents/settings` | `{prices?: {"<model>": {input, output, cached_input?}}, capture_content?}`; prices need write, `capture_content` an admin |
+
 ## Grouping
 
 | Method & path | Description |
@@ -165,10 +179,11 @@ get them computed when read; `POST /projects/{p}/ownership/apply` stores them.
 | `GET /projects/{p}/analytics/summary` | Visitors, pageviews, screen views, custom events, identified users, with the previous period |
 | `GET /projects/{p}/analytics/timeseries` | Same metrics per `interval` (see [Time series](#time-series)); `group_by` a dimension adds one series per top value |
 | `GET /projects/{p}/analytics/breakdown` | Top values of `dimension`, ranked by visitors; `limit` |
+| `GET /projects/{p}/analytics/frustration` | Rage and dead clicks by page and selector with linked issues; `signal` (rage, dead, all), `filter`, `limit` |
 | `GET /projects/{p}/analytics/realtime` | The last `minutes` (default 5, max 60): visitors, pageviews, active sessions, errors, top pages, referrers, countries and events, and visitors per minute for the last 30 minutes |
 | `GET /projects/{p}/stream` | Server-Sent Events: each new error, analytics event or span as it is stored. `types` (error,event,span), `event_types`, `environment`, `root_spans_only`. See [realtime.md](realtime.md) |
 
-Common parameters: `since`, `until`, `type` (pageview\|screen_view\|custom), and repeated
+Common parameters: `since`, `until`, `type` (pageview\|screen_view\|custom\|autocapture), and repeated
 `filter=dimension:value` (prefix the value with `~` for contains or `!` for not equal).
 
 Dimensions: `path`, `url`, `hostname`, `referrer` (referrer host or UTM source), `referrer_url`,

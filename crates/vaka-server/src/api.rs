@@ -19,6 +19,7 @@ type J = QResult<Json<Value>>;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(crate::agents::router())
         .route("/api/v1/me", get(me))
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/{p}", get(get_project).patch(update_project))
@@ -63,6 +64,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/performance/timeseries", get(perf_timeseries))
         .route("/api/v1/projects/{p}/sessions/timeseries", get(sessions_timeseries))
         .route("/api/v1/projects/{p}/analytics/breakdown", get(analytics_breakdown))
+        .route("/api/v1/projects/{p}/analytics/frustration", get(analytics_frustration))
         .route("/api/v1/projects/{p}/explain-spike", get(explain_spike))
         .route("/api/v1/projects/{p}/analytics/funnel", get(analytics_funnel))
         .route("/api/v1/projects/{p}/analytics/retention", get(analytics_retention))
@@ -776,6 +778,12 @@ async fn analytics_breakdown(State(s): State<AppState>, p: Principal, Path(proje
     Ok(Json(query::analytics_breakdown(&s, &p, a, &dim, limit).await?))
 }
 
+async fn analytics_frustration(State(s): State<AppState>, p: Principal, Path(project): Path<String>, RawQuery(raw): RawQuery) -> J {
+    let (a, extra) = analytics_params(project, raw);
+    let limit = extra.get("limit").and_then(|l| l.parse().ok());
+    Ok(Json(crate::autocapture::frustration_signals(&s, &p, a, extra.get("signal").map(|x| x.as_str()), limit).await?))
+}
+
 // ---------------------------------------------------------------------------
 // Product analytics
 // ---------------------------------------------------------------------------
@@ -1430,6 +1438,15 @@ pub async fn create_rule_inner(s: &AppState, p: &Principal, b: RuleBody) -> QRes
     if channel == "github_issue" && matches!(trigger.as_str(), "digest" | "release_created" | "perf_regression" | "ingest_spike") {
         return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for digests, releases and performance regressions"));
     }
+    if channel == "github_issue" && crate::agents::is_alert_trigger(&trigger) {
+        return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for AI alerts"));
+    }
+    if trigger == "tool_error_rate" && !(1..=100).contains(&b.threshold.unwrap_or(20)) {
+        return Err(ApiError::bad("for tool_error_rate, threshold is the error rate in percent (1 to 100, default 20)"));
+    }
+    if trigger == "ai_spend" && b.threshold.unwrap_or(10) < 1 {
+        return Err(ApiError::bad("for ai_spend, threshold is USD (or tokens with filters.unit = \"tokens\") in the last 24 hours, at least 1"));
+    }
     if trigger == "perf_regression" && !(1..=1000).contains(&b.threshold.unwrap_or(20)) {
         return Err(ApiError::bad("for perf_regression, threshold is the p95 increase in percent (1 to 1000, default 20)"));
     }
@@ -1454,6 +1471,8 @@ pub async fn create_rule_inner(s: &AppState, p: &Principal, b: RuleBody) -> QRes
         "digest" => 8,
         "threshold" => 100,
         "perf_regression" => 20,
+        "tool_error_rate" => 20,
+        "ai_spend" => 10,
         _ => 0,
     }))
     .bind(b.enabled.unwrap_or(true) as i64)

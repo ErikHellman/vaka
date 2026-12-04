@@ -184,6 +184,7 @@ pub fn message(trigger: &str, payload: &Value) -> String {
         "release_created" => fit(&format!("Vaka: new release {} in ", s(&payload["release"]["version"])), project, ""),
         "perf_regression" => fit("Vaka: ", &crate::alerts::perf_text(payload), &tail),
         "ingest_spike" => fit("Vaka: ", &crate::alerts::ingest_spike_text(payload), &tail),
+        "ai_spend" | "tool_error_rate" => fit("Vaka: ", &crate::agents::alert_text(trigger, payload), ""),
         "monitor_down" | "monitor_up" | "tls_expiring" => fit("Vaka: ", &crate::alerts::monitor_text(trigger, payload), &tail),
         "new_feedback" => {
             let fb = &payload["feedback"];
