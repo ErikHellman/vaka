@@ -84,7 +84,7 @@ pub fn rule_from_row(r: &sqlx::any::AnyRow) -> Rule {
 
 pub const RULE_COLS: &str = "id, project_id, name, trigger, channel, target, secret, threshold, enabled, filters, max_per_hour, schedule, created_at";
 
-pub const FILTER_KEYS: &[&str] = &["environment", "min_level", "release", "owner", "unhandled_only", "tags", "mention", "sentiment", "topic", "linked_to_issue", "has_screenshot", "monitors", "monitor_kind", "unit", "tool", "min_calls", "metric", "aggregate", "op", "value", "window", "kind"];
+pub const FILTER_KEYS: &[&str] = &["environment", "min_level", "release", "owner", "unhandled_only", "tags", "mention", "sentiment", "topic", "linked_to_issue", "has_screenshot", "monitors", "monitor_kind", "unit", "tool", "min_calls", "metric", "aggregate", "op", "value", "window", "kind", "issue_kind"];
 
 /// Check rule filters; returns a description of the problem for invalid filters.
 pub fn validate_filters(f: &Value) -> Result<(), String> {
@@ -98,6 +98,7 @@ pub fn validate_filters(f: &Value) -> Result<(), String> {
             "tags" if !v.as_object().map(|t| t.values().all(|x| x.is_string())).unwrap_or(false) => return Err("tags must be an object of strings".into()),
             "min_level" if !matches!(v.as_str(), Some("debug" | "info" | "warning" | "error" | "fatal")) => return Err("min_level must be debug, info, warning, error or fatal".into()),
             "linked_to_issue" | "has_screenshot" if !v.is_boolean() => return Err(format!("{k} must be true or false")),
+            "issue_kind" if !matches!(v.as_str(), Some("error" | "performance")) => return Err("issue_kind must be error or performance".into()),
             "sentiment" => {
                 let list: Vec<&Value> = match v {
                     Value::Array(a) => a.iter().collect(),
@@ -155,6 +156,11 @@ pub fn filters_match(filters: &Value, issue: &Value, event: Option<&Value>) -> b
     if let Some(r) = f.get("release").and_then(|v| v.as_str()).filter(|r| !r.is_empty()) {
         let rel = event.and_then(|e| e["release"].as_str()).or_else(|| issue["last_release"].as_str()).unwrap_or("");
         if !crate::ownership::glob(r, rel) {
+            return false;
+        }
+    }
+    if let Some(k) = f.get("issue_kind").and_then(|v| v.as_str()).filter(|k| !k.is_empty()) {
+        if issue["kind"].as_str().unwrap_or("error") != k {
             return false;
         }
     }

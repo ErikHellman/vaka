@@ -150,5 +150,9 @@ fn core_spec() -> Value {
     for (path, v) in crate::agents::openapi_paths(p, op) {
         spec["paths"][path] = v;
     }
+    if let Some(paths) = spec["paths"].as_object_mut() {
+        paths.extend(crate::spaninsights::openapi_paths());
+        paths.extend([crate::perfissues::openapi_path()]);
+    }
     spec
 }

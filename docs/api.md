@@ -106,6 +106,11 @@ See [performance.md](performance.md) for spans and the query parameters.
 | `GET /projects/{p}/performance/web-vitals` | Web Vitals p75, rating and good/poor shares (`transaction` = page, `by_page`) |
 | `GET /projects/{p}/performance/traces` | Slowest traces (`min_ms`, `op`, `transaction`) |
 | `GET /projects/{p}/performance/breakdown` | Child spans of `transaction` by op and name, with share of time |
+| `GET /projects/{p}/performance/db-queries` | Database queries by normalized statement (`query`, `system`, `transaction`; `sort`: total\|count\|p95\|avg\|per_trace\|errors) |
+| `GET /projects/{p}/performance/http-dependencies` | Outbound HTTP by host or route (`group_by`: host\|route, `host`; `sort`: total\|count\|p95\|errors) |
+| `GET /projects/{p}/performance/caches` | Cache reads, writes, hit rate, read latency and item size by key pattern (`sort`: count\|hit_rate\|misses\|p95) |
+| `POST /projects/{p}/performance/issues/detect` | Run the performance issue detectors now: `{since?, until?, dry_run?}` (default dry run; `false` creates issues, write token) |
+| `GET /projects/{p}/performance/queues` | Queue published/processed, failures, processing p95 and wait time by destination (`destination`; `sort`: count\|failures\|wait\|p95) |
 | `GET /projects/{p}/performance/compare` | `base`, `target`, `min_count`, `threshold`: regressions, improvements and Web Vitals changes |
 | `GET /projects/{p}/traces/{trace_id}` | Span tree with `offset_ms`, `duration_ms`, `self_time_ms`, and errors in the trace |
 

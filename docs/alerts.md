@@ -51,6 +51,7 @@ every 6 hours.
 | `tool` | `tool_error_rate`: glob on the tool name (`fetch_*`) |
 | `min_calls` | `tool_error_rate`: minimum calls in the hour (default 10) |
 | `monitor_kind` | Monitor triggers: `heartbeat`, `http` or `tls` |
+| `issue_kind` | Issue triggers: `error` or `performance` (issues detected from spans, see [performance](performance.md)) |
 | `mention` | `github_issue` only: first line of the issue body, e.g. a mention that starts an agent |
 
 `metric_threshold` rules use their own filters: `metric` (required), `value` (number; else the
