@@ -615,6 +615,8 @@ async fn project_page(State(s): State<AppState>, headers: HeaderMap, Path(slug):
                 p { label { "Retention (days) " input type="number" min="1" max="3650" name="retention_days" value=(p.retention_days); } }
                 p { label { input type="checkbox" name="scrub_enabled" value="1" checked[p.scrub_enabled]; " Scrub secrets and PII from error payloads" } }
                 p { label { "Extra fields to scrub (comma-separated) " input name="scrub_fields" value=(p.scrub_fields) style="width:300px"; } }
+                p { label { input type="checkbox" name="replay_enabled" value="1" checked[p.replay_enabled]; " Accept session replays (the SDK must also turn replay on; text and inputs are masked by default)" } }
+                p { label { "Replay retention (days) " input type="number" min="1" max="365" name="replay_retention_days" value=(p.replay_retention_days); } }
                 button type="submit" { "Save" }
             } }
         }
@@ -632,6 +634,8 @@ struct ProjectForm {
     retention_days: i64,
     scrub_enabled: Option<String>,
     scrub_fields: String,
+    replay_enabled: Option<String>,
+    replay_retention_days: Option<i64>,
 }
 
 async fn update_project(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Form(f): Form<ProjectForm>) -> Response {
@@ -643,13 +647,21 @@ async fn update_project(State(s): State<AppState>, headers: HeaderMap, Path(slug
     if !(1..=3650).contains(&f.retention_days) {
         return back(&format!("/ui/projects/{slug}"), "error:Retention must be between 1 and 3650 days");
     }
+    let replay_days = f.replay_retention_days.unwrap_or(p.replay_retention_days);
+    if !(1..=365).contains(&replay_days) {
+        return back(&format!("/ui/projects/{slug}"), "error:Replay retention must be between 1 and 365 days");
+    }
     let Ok(platform) = crate::api::check_platform(&f.platform) else { return back(&format!("/ui/projects/{slug}"), "error:Unknown platform") };
-    let _ = sqlx::query("UPDATE projects SET name = $1, platform = $2, retention_days = $3, scrub_enabled = $4, scrub_fields = $5 WHERE id = $6")
+    let _ = sqlx::query(
+        "UPDATE projects SET name = $1, platform = $2, retention_days = $3, scrub_enabled = $4, scrub_fields = $5, replay_enabled = $6, replay_retention_days = $7 WHERE id = $8",
+    )
         .bind(f.name.trim())
         .bind(&platform)
         .bind(f.retention_days)
         .bind(f.scrub_enabled.is_some() as i64)
         .bind(f.scrub_fields.trim())
+        .bind(f.replay_enabled.is_some() as i64)
+        .bind(replay_days)
         .bind(&p.id)
         .execute(&s.db)
         .await;

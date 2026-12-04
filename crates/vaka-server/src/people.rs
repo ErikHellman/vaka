@@ -710,7 +710,7 @@ mod tests {
     use super::*;
 
     fn project() -> ProjectInfo {
-        ProjectInfo { id: "p1".into(), slug: "web".into(), name: "Web".into(), platform: "javascript".into(), retention_days: 90, scrub_enabled: false, scrub_fields: String::new() }
+        ProjectInfo { id: "p1".into(), slug: "web".into(), name: "Web".into(), platform: "javascript".into(), retention_days: 90, scrub_enabled: false, scrub_fields: String::new(), replay_enabled: false, replay_retention_days: 30 }
     }
 
     #[test]

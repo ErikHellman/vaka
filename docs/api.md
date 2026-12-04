@@ -310,6 +310,20 @@ says something about identified users (`identity=user`).
 
 The [CLI](cli.md) wraps these; prefer `vaka upload ...` in build scripts.
 
+## Session replay
+
+See [replay](replay.md).
+
+| Endpoint | |
+| --- | --- |
+| `GET /projects/{p}/replays` | List, newest first: `issue`, `user_id`, `session_id`, `release`, `url`, `has_errors`, `rage_clicks`, `min_duration_s`, `since` (default `7d`), `until`, `limit` |
+| `GET /projects/{p}/replays/{id}` | Summary, issues and action log (`from_s`, `limit`) |
+| `GET /projects/{p}/replays/{id}/snapshot` | DOM outline at `at` (seconds, `error`, `end`), `max_chars` |
+| `GET /projects/{p}/replays/{id}/events` | All rrweb events as one JSON array, for players (write scope) |
+| `GET /projects/{p}/replays/{id}/segments/{n}` | One stored segment, gzipped JSON (write scope) |
+
+Project settings `replay_enabled` and `replay_retention_days` are set with `PATCH /projects/{p}` (admin).
+
 ## User feedback
 
 See [feedback](feedback.md). Contact emails are returned to write tokens only.
@@ -336,7 +350,7 @@ Files uploaded with error events, and minidumps. See [attachments](attachments.m
 
 | Method & path | Description |
 | --- | --- |
-| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions, feedback, event attachments, profile properties, identity links and merged anonymous events for a user id (write scope). Returns counts. Cannot be undone |
+| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions, replays, feedback, event attachments, profile properties, identity links and merged anonymous events for a user id (write scope). Returns counts. Cannot be undone |
 
 ## Monitors
 
