@@ -1448,6 +1448,12 @@ pub async fn create_rule_inner(s: &AppState, p: &Principal, b: RuleBody) -> QRes
     if trigger == "ai_spend" && b.threshold.unwrap_or(10) < 1 {
         return Err(ApiError::bad("for ai_spend, threshold is USD (or tokens with filters.unit = \"tokens\") in the last 24 hours, at least 1"));
     }
+    if trigger == crate::metric_alerts::TRIGGER {
+        crate::metric_alerts::validate(project_id.as_deref(), &b.filters, b.threshold).map_err(ApiError::bad)?;
+        if channel == "github_issue" {
+            return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for metric alerts"));
+        }
+    }
     if trigger == "perf_regression" && !(1..=1000).contains(&b.threshold.unwrap_or(20)) {
         return Err(ApiError::bad("for perf_regression, threshold is the p95 increase in percent (1 to 1000, default 20)"));
     }
