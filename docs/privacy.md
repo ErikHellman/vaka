@@ -76,3 +76,6 @@ looked up per person.
 Everything stays on your server: ClickHouse for events, SQLite or Postgres for metadata, and the
 data directory for uploaded debug files. Vaka sends nothing to third parties, except email
 through Resend if you configure it.
+
+Exported files ([export](export.md)) are copies: deleting a user's data in Vaka does not reach
+files that were already exported. On-demand exports expire after 7 days.

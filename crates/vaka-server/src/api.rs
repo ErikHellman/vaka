@@ -116,6 +116,7 @@ pub fn router() -> Router<AppState> {
         .merge(crate::annotations::router())
         .merge(crate::tracking_plan::router())
         .merge(crate::lookups::router())
+        .merge(crate::exports::router())
         .route("/api/v1/openapi.json", get(|| async { Json(crate::openapi::spec()) }))
 }
 

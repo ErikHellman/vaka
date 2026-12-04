@@ -11,6 +11,7 @@ mod config;
 mod cron;
 mod db;
 mod docs;
+mod exports;
 mod feedback;
 mod fixctx;
 mod geoip;
@@ -142,6 +143,7 @@ async fn main() -> anyhow::Result<()> {
     feedback::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
+    exports::spawn_worker(state.clone());
 
     let ingest_cors = CorsLayer::new()
         .allow_origin(Any)

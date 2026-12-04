@@ -305,6 +305,21 @@ See [governance](governance.md).
 Timeseries responses and `/anomalies` include `annotations` for their window. Any analytics
 dimension (breakdown, `group_by`, funnel `breakdown`, `filter`) can be `lookup:<table>.<column>`.
 
+## Data export
+
+See [export](export.md). Write scope.
+
+| Method & path | Description |
+| --- | --- |
+| `POST /projects/{p}/exports` | Start an export: `{dataset?: events\|errors\|sessions\|spans, format?: ndjson\|parquet, since?, until?}`; `?wait=<secs>` (max 60) |
+| `GET /projects/{p}/exports` | Recent exports |
+| `GET /projects/{p}/exports/{id}` | Status with `download_url` when done |
+| `GET /projects/{p}/exports/{id}/download` | The file (kept 7 days) |
+| `GET /projects/{p}/export-schedules` | Scheduled exports |
+| `POST /projects/{p}/export-schedules` | `{name, datasets?, format?, frequency?: hourly\|daily, start?, destination: {kind: server} \| {kind: s3, bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}}` |
+| `POST /projects/{p}/export-schedules/{name}/run` | Write every due period now |
+| `DELETE /projects/{p}/export-schedules/{name}` | Delete a schedule |
+
 ## Debug files
 
 | Method & path | Description |

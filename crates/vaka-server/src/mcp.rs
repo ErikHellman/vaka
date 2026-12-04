@@ -682,6 +682,20 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "list_lookup_tables" => crate::lookups::list_tables(state, p, &req(&a, "project")?).await?,
         "get_lookup_table" => crate::lookups::get_table(state, p, &req(&a, "project")?, &req(&a, "name")?, i(&a, "limit")).await?,
         "delete_lookup_table" => crate::lookups::delete_table(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
+        // Data export.
+        "export_data" => {
+            let e = crate::exports::ExportIn { dataset: s(&a, "dataset"), format: s(&a, "format"), since: s(&a, "since"), until: s(&a, "until") };
+            crate::exports::create(state, p, &req(&a, "project")?, e, i(&a, "wait_seconds").unwrap_or(20).clamp(0, 60) as u64).await?
+        }
+        "get_export" => crate::exports::get_one(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
+        "list_exports" => crate::exports::list(state, p, &req(&a, "project")?).await?,
+        "create_export_schedule" => {
+            let sc: crate::exports::ScheduleIn = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid export schedule: {e}")))?;
+            crate::exports::create_schedule(state, p, &req(&a, "project")?, sc).await?
+        }
+        "list_export_schedules" => crate::exports::list_schedules(state, p, &req(&a, "project")?).await?,
+        "delete_export_schedule" => crate::exports::delete_schedule(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
+        "run_export_schedule" => crate::exports::run_schedule(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
         _ => return Err(ToolError::Unknown),
     })
 }
@@ -1746,5 +1760,43 @@ and up to 3 sample quotes (negative first). Use by=release or by=flag to see whe
             false,
         ),
         tool("delete_lookup_table", "Delete lookup table", "Delete a lookup table. Needs a write token.", vec![("project", project()), ("name", prop("string", "Table name"))], &["project", "name"], false, true),
+        tool(
+            "export_data",
+            "Export raw data",
+            "Export raw rows (events, errors, sessions or spans) for a window as NDJSON or Parquet. Waits up to wait_seconds for the file, then returns status and a download_url (GET it with the same bearer token; kept 7 days). If still running, poll get_export. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("dataset", prop("string", "events (default), errors, sessions or spans")),
+                ("format", prop("string", "ndjson (default) or parquet")),
+                ("since", prop("string", "Window start (default 24h)")),
+                ("until", until()),
+                ("wait_seconds", prop("integer", "Wait up to this long for the file (default 20, max 60)")),
+            ],
+            &["project"],
+            false,
+            false,
+        ),
+        tool("get_export", "Get export", "Status of an export, with download_url when done. Needs a write token.", vec![("project", project()), ("id", prop("string", "Export id"))], &["project", "id"], true, false),
+        tool("list_exports", "List exports", "Recent on-demand exports with status and download links. Needs a write token.", vec![("project", project())], &["project"], true, false),
+        tool(
+            "create_export_schedule",
+            "Create export schedule",
+            "Continuously export completed hours (or days) of raw data to S3-compatible storage: the server's own bucket (destination {\"kind\": \"server\"}) or yours ({\"kind\": \"s3\", bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}). One file per dataset and period at <prefix><project>/<dataset>/<YYYY-MM-DD>/<HH>.<ext>. Writes a check file first to verify access. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("name", prop("string", "Schedule name (letters, digits, - or _)")),
+                ("datasets", json!({"type": "array", "items": {"type": "string"}, "description": "events, errors, sessions, spans (default [\"events\"])"})),
+                ("format", prop("string", "ndjson (default) or parquet")),
+                ("frequency", prop("string", "hourly (default) or daily")),
+                ("destination", json!({"type": "object", "description": "{kind: server} or {kind: s3, bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}"})),
+                ("start", prop("string", "Backfill from this time, e.g. 7d (default: start with the current period)")),
+            ],
+            &["project", "name", "destination"],
+            false,
+            false,
+        ),
+        tool("list_export_schedules", "List export schedules", "Export schedules with destination (no secrets), how far they have exported, and the last error.", vec![("project", project())], &["project"], true, false),
+        tool("run_export_schedule", "Run export schedule", "Write every completed period that is due now, instead of waiting for the next minute's pass. Needs a write token.", vec![("project", project()), ("name", prop("string", "Schedule name"))], &["project", "name"], false, false),
+        tool("delete_export_schedule", "Delete export schedule", "Stop and delete an export schedule (files already written stay). Needs a write token.", vec![("project", project()), ("name", prop("string", "Schedule name"))], &["project", "name"], false, true),
     ]
 }

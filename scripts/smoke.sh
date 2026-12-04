@@ -696,6 +696,37 @@ ML=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":33,\
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/plans" | j 'd["sample"][0] == {"key": "p1", "tier": "pro", "price": "10"}')" = "True" ] || fail "get lookup table"
 curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/users" >/dev/null || fail "delete lookup table"
 
+# Data export: on-demand NDJSON and Parquet with download; export schedules when the server has S3.
+TS2H=$(( $(date +%s) - 7200 ))
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d "{\"items\":[
+ {\"type\":\"event\",\"name\":\"exp_old\",\"timestamp\":$TS2H},{\"type\":\"event\",\"name\":\"exp_old\",\"timestamp\":$((TS2H+1))}]}" >/dev/null || fail "export ingest"
+sleep 2
+EX=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports?wait=30" -d '{"dataset":"events","since":"3h"}') || fail "export_data"
+[ "$(echo "$EX" | j 'd["status"]')" = "done" ] || fail "export not done: $EX"
+EX_ROWS=$(echo "$EX" | j 'd["rows"]')
+EX_FILE=$(mktemp)
+curl -sf -H "authorization: Bearer $TOKEN" -o "$EX_FILE" "$(echo "$EX" | j 'd["download_url"]')" || fail "export download"
+[ "$(wc -l < "$EX_FILE" | tr -d ' ')" = "$EX_ROWS" ] || fail "export rows: $EX_ROWS vs $(wc -l < "$EX_FILE")"
+[ "$EX_ROWS" -ge 10 ] || fail "export too few rows: $EX"
+head -1 "$EX_FILE" | j 'd["project_id"] != "" and "retention_days" not in d' | grep -qx True || fail "export row shape: $(head -c 300 "$EX_FILE")"
+PQ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports?wait=30" -d '{"dataset":"errors","format":"parquet","since":"3h"}') || fail "parquet export"
+curl -sf -H "authorization: Bearer $TOKEN" "$(echo "$PQ" | j 'd["download_url"]')" | head -c 4 | grep -q PAR1 || fail "parquet magic: $PQ"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports" -d '{"dataset":"logs"}' | grep -q 'dataset must be' || fail "export dataset validation"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/exports" | j 'len(d["exports"])')" = "2" ] || fail "list exports"
+ME=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"tools/call\",\"params\":{\"name\":\"export_data\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"dataset\":\"sessions\",\"since\":\"3h\"}}}")
+[ "$(echo "$ME" | j 'd["result"]["structuredContent"]["status"]')" = "done" ] || fail "mcp export_data: $ME"
+ES=$(curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"lake","datasets":["events","errors"],"frequency":"hourly","start":"3h","destination":{"kind":"server"}}')
+if echo "$ES" | grep -q 'no S3 bucket'; then
+  echo "export schedules: no server S3 bucket, skipped"
+else
+  [ "$(echo "$ES" | j 'd["name"]')" = "lake" ] || fail "create export schedule: $ES"
+  ER=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake/run") || fail "run export schedule"
+  [ "$(echo "$ER" | j '(d["files_written_now"] >= 4, d["last_error"])')" = "(True, '')" ] || fail "export schedule run: $ER"
+  [ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake/run" | j 'd["files_written_now"]')" = "0" ] || fail "export schedule not idempotent"
+  curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake" >/dev/null || fail "delete export schedule"
+fi
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"x","destination":{"kind":"s3","bucket":"b","endpoint":"http://169.254.169.254","access_key_id":"a","secret_access_key":"s"}}' | grep -q "can't write\|not a public" || fail "export destination validation"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"

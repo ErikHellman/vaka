@@ -30,6 +30,7 @@ pub const DOCS: &[(&str, &str)] = &[
     doc!("flags.md"),
     doc!("anomalies.md"),
     doc!("governance.md"),
+    doc!("export.md"),
     doc!("feedback.md"),
     doc!("monitoring.md"),
     doc!("realtime.md"),
