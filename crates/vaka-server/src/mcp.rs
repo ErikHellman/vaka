@@ -593,6 +593,17 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "apply_ownership_rules" => crate::ownership::apply_ownership(state, p, &req(&a, "project")?, a.get("all").and_then(|v| v.as_bool()).unwrap_or(false)).await?,
         "get_ownership_rules" => crate::ownership::get_ownership(state, p, &req(&a, "project")?).await?,
         "set_ownership_rules" => crate::ownership::set_ownership(state, p, &req(&a, "project")?, &s(&a, "rules").unwrap_or_default()).await?,
+        "get_ingest_settings" => crate::ingest_controls::get_settings(state, p, &req(&a, "project")?).await?,
+        "update_ingest_settings" => {
+            let mut patch = serde_json::Map::new();
+            for k in ["filters", "sample_rates", "spike_protection"] {
+                if let Some(v) = a.get(k) {
+                    patch.insert(k.to_string(), v.clone());
+                }
+            }
+            crate::ingest_controls::update_settings(state, p, &req(&a, "project")?, &Value::Object(patch)).await?
+        }
+        "ingest_stats" => crate::ingest_controls::stats(state, p, &req(&a, "project")?, s(&a, "since").as_deref(), s(&a, "until").as_deref(), s(&a, "interval").as_deref()).await?,
         "get_grouping_rules" => crate::grouping_rules::get_rules(state, p, &req(&a, "project")?).await?,
         "set_grouping_rules" => crate::grouping_rules::set_rules(state, p, &req(&a, "project")?, &s(&a, "rules").unwrap_or_default()).await?,
         "preview_grouping" => crate::grouping_rules::preview(state, p, &req(&a, "project")?, &req(&a, "event_id")?, s(&a, "rules").as_deref()).await?,
@@ -1562,6 +1573,43 @@ pub fn tools() -> Vec<Value> {
             vec![("project", project()), ("rules", prop("string", "The full rules text (empty clears them)"))],
             &["project", "rules"],
             false,
+            false,
+        ),
+        tool(
+            "get_ingest_settings",
+            "Get ingest settings",
+            "The project's inbound filters, sample rates and spike protection settings.",
+            vec![("project", project())],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "update_ingest_settings",
+            "Update ingest settings",
+            "Change what Vaka keeps at ingest. Each part given replaces only the fields given (sample_rates is replaced whole). filters: {releases, environments, error_messages, error_types (case-insensitive globs), ip_ranges (CIDRs), localhost, legacy_browsers, browser_extensions, web_crawlers (booleans)}. sample_rates: {error|event|span|<item type>: 0..1} (sessions can't be sampled; spans are sampled per trace, events per session). spike_protection: {enabled, multiplier (default 10), min_per_minute (default 1000)}: drop items above multiplier x the recent per-minute average and fire ingest_spike alerts. Dropped items are counted in ingest_stats. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("filters", json!({"type": "object", "description": "Inbound filters to change"})),
+                ("sample_rates", json!({"type": "object", "additionalProperties": {"type": "number"}, "description": "Item type -> share kept, e.g. {\"span\": 0.2}"})),
+                ("spike_protection", json!({"type": "object", "description": "{enabled?, multiplier?, min_per_minute?}"})),
+            ],
+            &["project"],
+            false,
+            false,
+        ),
+        tool(
+            "ingest_stats",
+            "Ingest stats",
+            "How many items were accepted, filtered (by reason), sampled out, dropped by spike protection, rate limited or invalid, per item type; with interval, also over time. Use it to answer 'why is data missing?' or to check a filter works.",
+            vec![
+                ("project", project()),
+                ("since", prop("string", "Start: ISO time or relative like 24h, 7d (default 24h)")),
+                ("until", prop("string", "End (default now)")),
+                ("interval", interval_prop()),
+            ],
+            &["project"],
+            true,
             false,
         ),
         tool(

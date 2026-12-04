@@ -23,6 +23,7 @@ pub const TRIGGERS: &[&str] = &[
     "monitor_down",
     "monitor_up",
     "tls_expiring",
+    "ingest_spike",
     "ai_spend",
     "tool_error_rate",
 ];
@@ -442,6 +443,45 @@ pub fn notify_release(state: &AppState, project: &ProjectInfo, release: &str) {
     });
 }
 
+/// Notify `ingest_spike` rules that spike protection started dropping an item type.
+pub fn notify_ingest_spike(state: &AppState, project: &ProjectInfo, item_type: &str, cap: u64, baseline: f64) {
+    let state = state.clone();
+    let project = project.clone();
+    let item_type = item_type.to_string();
+    tokio::spawn(async move {
+        let r: anyhow::Result<()> = async {
+            for (rule, secret) in rules_for(&state, &project.id, "ingest_spike").await? {
+                let payload = json!({
+                    "trigger": "ingest_spike",
+                    "project": {"id": project.id, "slug": project.slug, "name": project.name},
+                    "item_type": item_type,
+                    "cap_per_minute": cap,
+                    "baseline_per_minute": (baseline * 10.0).round() / 10.0,
+                    "url": format!("{}/api/v1/projects/{}/ingest/stats?since=1h&interval=minute", state.config.public_url, project.slug),
+                    "sent_at": crate::util::iso_time(now_ms()),
+                });
+                deliver_new(&state, &rule, &secret, "ingest_spike", &item_type, payload).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = r {
+            tracing::warn!("ingest spike notification failed: {e:#}");
+        }
+    });
+}
+
+/// One-line text for an `ingest_spike` alert.
+pub fn ingest_spike_text(payload: &Value) -> String {
+    format!(
+        "Ingest spike in {}: {} items over {} per minute (usual: {} per minute) are being dropped by spike protection",
+        payload["project"]["name"].as_str().unwrap_or(""),
+        payload["item_type"].as_str().unwrap_or(""),
+        payload["cap_per_minute"],
+        payload["baseline_per_minute"],
+    )
+}
+
 fn url_encode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
@@ -522,6 +562,7 @@ pub fn subject_of(trigger: &str) -> &'static str {
         "new_feedback" => "feedback",
         "digest" => "digest",
         "release_created" => "release",
+        "ingest_spike" => "ingest",
         _ => "issue",
     }
 }
@@ -638,6 +679,13 @@ async fn send(state: &AppState, rule: &Rule, secret: &str, trigger: &str, issue_
             resend(state, key, &rule.target, &format!("[Vaka] {line}"), &text).await
         }
         ("github_issue", "new_feedback") => Err(anyhow::anyhow!("the github_issue channel does not support new_feedback; use github_dispatch or a webhook")),
+        ("slack", "ingest_spike") => send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&ingest_spike_text(payload)), payload["url"].as_str().unwrap_or("")), "unfurl_links": false})).await,
+        ("email", "ingest_spike") => {
+            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
+            let text = format!("{}\n\n{}\n", ingest_spike_text(payload), payload["url"].as_str().unwrap_or(""));
+            resend(state, key, &rule.target, &format!("[Vaka] {}", ingest_spike_text(payload)), &text).await
+        }
+        ("github_issue", "ingest_spike") => Err(anyhow::anyhow!("the github_issue channel does not support ingest_spike; use github_dispatch or a webhook")),
         ("slack", "perf_regression") => send_slack(state, &rule.target, &json!({"text": perf_text(payload), "unfurl_links": false})).await,
         ("email", "perf_regression") => {
             let p = json!({"project": payload["project"], "url": payload["url"], "issue": {"title": perf_text(payload), "culprit": "", "times_seen": payload["regressions"].as_array().map(|a| a.len()).unwrap_or(0), "last_release": payload["target"]}});
