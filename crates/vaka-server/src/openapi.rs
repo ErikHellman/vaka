@@ -15,6 +15,14 @@ fn op(summary: &str, params: &[(&str, &str, bool)], body: Option<&str>) -> Value
 }
 
 pub fn spec() -> Value {
+    let mut v = core_spec();
+    for (path, item) in crate::metrics::openapi_paths() {
+        v["paths"][path] = item;
+    }
+    v
+}
+
+fn core_spec() -> Value {
     let p = ("p", "path", true);
     let id = ("id", "path", true);
     let since = ("since", "query", false);
@@ -57,6 +65,11 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/performance/traces": {"get": op("Slowest traces (root spans)", &[p, ("since", "query", false), ("until", "query", false), ("environment", "query", false), ("release", "query", false), ("op", "query", false), ("transaction", "query", false), ("min_ms", "query", false), ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/performance/breakdown": {"get": op("Where a transaction's time goes, by child span op and name", &[p, ("since", "query", false), ("until", "query", false), ("environment", "query", false), ("release", "query", false), ("transaction", "query", true), ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/performance/compare": {"get": op("p95 and Web Vitals regressions between two releases", &[p, ("base", "query", true), ("target", "query", true), ("min_count", "query", false), ("threshold", "query", false)], None)},
+            "/api/v1/projects/{p}/profiles": {"get": op("Recent profiles and profiled time per transaction", &[p, since, ("until", "query", false), ("transaction", "query", false), ("release", "query", false), ("environment", "query", false), ("service", "query", false), ("limit", "query", false)], None)},
+            "/api/v1/projects/{p}/profiles/hotspots": {"get": op("Hot functions by CPU time (self, in-app self, total) for a transaction, release or the whole project", &[p, since, ("until", "query", false), ("transaction", "query", false), ("release", "query", false), ("environment", "query", false), ("service", "query", false), ("thread", "query", false), ("limit", "query", false)], None)},
+            "/api/v1/projects/{p}/profiles/compare": {"get": op("Functions whose share of CPU time grew or shrank between two releases", &[p, ("base", "query", true), ("target", "query", true), ("threshold", "query", false), since, ("transaction", "query", false), ("environment", "query", false), ("service", "query", false), ("limit", "query", false)], None)},
+            "/ingest/v1/profiles": {"post": op("Profiles (ingest key): one profile item or an array", &[], Some("{profile_id?, timestamp, interval_ms?, transaction?, trace_id?, span_id?, release?, environment?, platform?, service?, frames: [{function, module?, filename?, lineno?, in_app?, instruction_addr?}], stacks: [[frame index, leaf first]], samples: [{stack_id, elapsed_ms?, thread_id?, weight_ms?, count?, transaction?, trace_id?, span_id?}], threads?: {id: {name}}, debug_images?}"))},
+            "/ingest/v1/profiles/pprof": {"post": op("A pprof CPU profile (protobuf, optionally gzipped; ingest key)", &[("transaction", "query", false), ("release", "query", false), ("environment", "query", false), ("platform", "query", false), ("service", "query", false), ("trace_id", "query", false), ("profile_id", "query", false)], None)},
             "/api/v1/projects/{p}/traces/{trace_id}": {"get": op("One trace as a span tree, with errors and logs that carry its trace id", &[p, ("trace_id", "path", true)], None)},
             "/api/v1/projects/{p}/flags": {"get": op("Feature flags", &[p], None), "post": op("Create a feature flag", &[p], Some("{key, description?, enabled?, rollout?: 0-100, variants?: [{key, weight}], rules?: [{user_ids?, properties?, variant?, rollout?}], environments?: {env: bool}}"))},
             "/api/v1/projects/{p}/flags/{key}": {"get": op("One flag with exposure in the last 7 days", &[p, ("key", "path", true)], None), "patch": op("Update a flag (only given fields)", &[p, ("key", "path", true)], Some("{description?, enabled?, rollout?, variants?, rules?, environments?}")), "delete": op("Delete a flag", &[p, ("key", "path", true)], None)},
@@ -123,7 +136,7 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/monitors/{slug}/checks": {"get": op("Check results, newest first", &[p, ("slug", "path", true), since, ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/incidents": {"get": op("Monitor incidents (downtime periods)", &[p, ("monitor", "query", false), ("status", "query", false), since, ("limit", "query", false)], None)},
             "/api/v1/incidents/{id}": {"get": op("Get an incident", &[id], None), "patch": op("Acknowledge an incident", &[id], Some("{acknowledged: bool}"))},
-            "/api/v1/alert-rules": {"get": op("List alert rules", &[], None), "post": op("Create alert rule", &[], Some("{project?, trigger: new_issue|regression|spike|threshold|issue_resolved|issue_assigned|issue_commented|release_created|perf_regression|digest|new_feedback|monitor_down|monitor_up|ai_spend|tool_error_rate, channel: webhook|slack|email|sms|github_dispatch|github_issue, target, secret?, threshold?, filters?, max_per_hour?, schedule?: {frequency: daily|weekly, hour, weekday?, timezone?}, name?}"))},
+            "/api/v1/alert-rules": {"get": op("List alert rules", &[], None), "post": op("Create alert rule", &[], Some("{project?, trigger: new_issue|regression|spike|threshold|issue_resolved|issue_assigned|issue_commented|release_created|perf_regression|digest|new_feedback|monitor_down|monitor_up|ai_spend|tool_error_rate|metric_threshold, channel: webhook|slack|email|sms|github_dispatch|github_issue, target, secret?, threshold?, filters?, max_per_hour?, schedule?: {frequency: daily|weekly, hour, weekday?, timezone?}, name?}"))},
             "/api/v1/alert-rules/{id}": {"patch": op("Update alert rule", &[id], Some("{name?, target?, secret?, threshold?, enabled?, filters?, max_per_hour?, schedule?}")), "delete": op("Delete alert rule", &[id], None)},
             "/api/v1/alert-rules/{id}/test": {"post": op("Send a test notification", &[id], None)},
             "/api/v1/alert-rules/{id}/deliveries": {"get": op("Recent deliveries (status, attempts, next retry)", &[id, ("payload", "query", false), ("limit", "query", false)], None)},
@@ -134,7 +147,7 @@ pub fn spec() -> Value {
             "/api/v1/users": {"get": op("List users (admin)", &[], None)},
             "/api/v1/users/invite": {"post": op("Invite a user (admin)", &[], Some("{email, role: viewer|member|admin|owner}"))},
             "/api/v1/users/{id}": {"patch": op("Update user role or disable (admin)", &[id], Some("{role?, disabled?}")), "delete": op("Delete user (admin)", &[id], None)},
-            "/ingest/v1/batch": {"post": {"summary": "Ingest a batch of errors, sessions, events, spans and feedback (ingest key in X-Vaka-Key)", "security": [], "responses": {"202": {"description": "{accepted, rejected[]}"}}}},
+            "/ingest/v1/batch": {"post": {"summary": "Ingest a batch of errors, sessions, events, spans, metrics and feedback (ingest key in X-Vaka-Key)", "security": [], "responses": {"202": {"description": "{accepted, rejected[]}"}}}},
             "/ingest/v1/monitors/{slug}/check-ins": {"post": {"summary": "Heartbeat check-in (ingest key): {status: in_progress|ok|error, check_in_id?, duration_ms?, release?, environment?, message?, monitor?: {schedule, grace_s?, max_runtime_s?, name?} to create the monitor on first use}. GET or POST /ingest/v1/monitors/{slug}/ok|error|start?key=... is the short form.", "security": [], "responses": {"202": {"description": "{ok, monitor, state, next_expected_at}"}, "404": {"description": "unknown monitor"}, "429": {"description": "rate limited"}}}},
             "/ingest/v1/feedback": {"post": {"summary": "Send user feedback: a JSON object {message, email?, name?, event_id?, issue?, source?, user_id?, session_id?, release?, url?, device?, flags?, tags?}, or multipart/form-data with a `feedback` JSON part and up to 3 PNG/JPEG/WebP images (5 MB each). Rate-limited per IP and session.", "security": [], "responses": {"202": {"description": "{id, short_id, issue_id?, duplicate?}"}, "429": {"description": "rate limited"}}}},
             "/api/v1/projects/{p}/feedback": {"get": op("List user feedback (newest first)", &[p, ("status", "query", false), ("sentiment", "query", false), ("topic", "query", false), ("release", "query", false), ("environment", "query", false), ("platform", "query", false), ("source", "query", false), ("flag", "query", false), ("issue", "query", false), ("user", "query", false), ("session", "query", false), ("has_screenshot", "query", false), ("query", "query", false), since, ("limit", "query", false), ("offset", "query", false)], None)},
@@ -156,6 +169,10 @@ pub fn spec() -> Value {
     });
     for (path, v) in crate::agents::openapi_paths(p, op) {
         spec["paths"][path] = v;
+    }
+    if let Some(paths) = spec["paths"].as_object_mut() {
+        paths.extend(crate::spaninsights::openapi_paths());
+        paths.extend([crate::perfissues::openapi_path()]);
     }
     spec
 }

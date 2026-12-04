@@ -106,6 +106,14 @@ See [performance.md](performance.md) for spans and the query parameters.
 | `GET /projects/{p}/performance/web-vitals` | Web Vitals p75, rating and good/poor shares (`transaction` = page, `by_page`) |
 | `GET /projects/{p}/performance/traces` | Slowest traces (`min_ms`, `op`, `transaction`) |
 | `GET /projects/{p}/performance/breakdown` | Child spans of `transaction` by op and name, with share of time |
+| `GET /projects/{p}/performance/db-queries` | Database queries by normalized statement (`query`, `system`, `transaction`; `sort`: total\|count\|p95\|avg\|per_trace\|errors) |
+| `GET /projects/{p}/performance/http-dependencies` | Outbound HTTP by host or route (`group_by`: host\|route, `host`; `sort`: total\|count\|p95\|errors) |
+| `GET /projects/{p}/performance/caches` | Cache reads, writes, hit rate, read latency and item size by key pattern (`sort`: count\|hit_rate\|misses\|p95) |
+| `POST /projects/{p}/performance/issues/detect` | Run the performance issue detectors now: `{since?, until?, dry_run?}` (default dry run; `false` creates issues, write token) |
+| `GET /projects/{p}/performance/queues` | Queue published/processed, failures, processing p95 and wait time by destination (`destination`; `sort`: count\|failures\|wait\|p95) |
+| `GET /projects/{p}/profiles` | Recent profiles and profiled time per transaction ([profiling.md](profiling.md)) |
+| `GET /projects/{p}/profiles/hotspots` | Hot functions (`functions` by self time, `in_app`, total time): `transaction`, `release`, `environment`, `service`, `thread`, `since`, `limit` |
+| `GET /projects/{p}/profiles/compare` | `base`, `target`, `threshold` (default 0.02), `transaction`: functions whose share of CPU time changed |
 | `GET /projects/{p}/performance/compare` | `base`, `target`, `min_count`, `threshold`: regressions, improvements and Web Vitals changes |
 | `GET /projects/{p}/traces/{trace_id}` | Span tree with `offset_ms`, `duration_ms`, `self_time_ms`, and errors in the trace |
 
@@ -217,6 +225,8 @@ time) and takes the same options:
 | `GET /projects/{p}/errors/timeseries` | `errors`, `unhandled`, `fatal`, `users` (affected), `issues` (distinct). Filters: `issue` (id or short id), `level`, `release`, `environment`, `exception_type`, `handled` (true\|false). `group_by`: `issue` (groups get `key` = short id, `title`, `status`), `release`, `level`, `environment`, `exception_type`, `platform`, `os`, `browser`, `country`. Default window 24h |
 | `GET /projects/{p}/performance/timeseries` | Root spans (transactions): `count`, `per_minute`, `p50_ms`..`p99_ms`, `avg_ms`, `errors`, `error_rate`. With `op`, every span with that op counts (`op=db*` for database latency). Filters: `transaction`, `release`, `environment`. `group_by`: `transaction`, `op`, `release`, `environment`, `service`, `http_status` |
 | `GET /projects/{p}/sessions/timeseries` | By session start: `sessions`, `crashed`, `errored`, `users`, `crashed_users`, `crash_free_sessions`, `crash_free_users`. Filters: `release`, `environment`. `group_by`: `release`, `environment`, `platform` (default `limit` 5). Default window 7d |
+
+| `GET /projects/{p}/metrics/query` | A [custom metric](metrics.md): `value` (the `aggregate`) and `count` per bucket plus `total`. Filters: `tags=k:v,k2:v2`, `release`, `environment`. `group_by`: a tag key, `release`, `environment`. `include_traces=true` adds linked traces and issues. Catalog: `GET /projects/{p}/metrics`. Default window 24h |
 
 ```sh
 # Errors per 5 minutes for the last 6 hours, one series per top issue

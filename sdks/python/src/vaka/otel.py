@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from . import _api
+from . import _api, _profiler
 from ._client import current_scope
 
 ERROR_CAPTURED = "vaka.error_captured"
@@ -63,12 +63,16 @@ class VakaSpanProcessor:
         user = current_scope().user_id
         if user:
             span.set_attribute("enduser.id", user)
+        if _profiler._active and (getattr(span, "parent", None) is None or getattr(getattr(span, "kind", None), "name", "") == "SERVER"):
+            ctx = span.get_span_context()
+            _profiler.span_started(format(ctx.trace_id, "032x"), format(ctx.span_id, "016x"))
 
     def _on_ending(self, span: Any) -> None:  # newer SDKs call this; nothing to do
         pass
 
     def on_end(self, span: Any) -> None:
-        pass
+        if _profiler._active:
+            _profiler.span_ended(format(span.get_span_context().span_id, "016x"))
 
     def shutdown(self) -> None:
         pass

@@ -26,9 +26,27 @@ Vaka.flush()                                 // send now
 ```
 
 `Vaka.Options` also takes `crashReporting`, `sessionTracking`, `appHangDetection` (on), `appHangThreshold` (2 s),
-`sessionTimeout` (30 s), `flushInterval` (10 s),
+`sessionTimeout` (30 s), `flushInterval` (10 s), `metricsFlushInterval` (10 s),
 `maxBatchSize` (50), `debug` (console logging), `enabled` (false = no-op), `tags` and `storageDirectory`.
 All calls are thread-safe and do nothing before `start`.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets are aggregated in memory per name, unit and tags, and
+sent as `metric` items every `metricsFlushInterval` (10 s), on `Vaka.flush()` and when the app goes
+to the background. See [metrics](metrics.md) for querying and the wire format.
+
+```swift
+Vaka.metrics.count("checkout.completed", tags: ["region": "eu"])   // counters add up
+Vaka.metrics.gauge("queue.depth", Double(queue.count))             // last, min, max, sum, count
+Vaka.metrics.distribution("image.bytes", Double(data.count), unit: "byte") // percentiles server-side
+Vaka.metrics.set("active.accounts", accountId)                     // unique count
+
+let feed = try await Vaka.metrics.timing("feed.load") { try await api.loadFeed() } // milliseconds
+```
+
+Names are 1-200 characters of letters, digits and `_ . - / :`; invalid names are dropped. Keep tags
+(at most 20) low-cardinality: no user ids or raw URLs. Up to 2000 series are buffered between sends.
 
 ## User feedback
 

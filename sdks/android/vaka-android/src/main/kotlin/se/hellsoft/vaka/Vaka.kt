@@ -39,6 +39,12 @@ public object Vaka {
     private var application: Application? = null
     private var anrWatchdog: AnrWatchdog? = null
 
+    /**
+     * Custom metrics (counters, gauges, distributions, sets):
+     * `Vaka.metrics.count("checkout.completed", tags = mapOf("plan" to "pro"))`. See [VakaMetrics].
+     */
+    @JvmStatic public val metrics: VakaMetrics = VakaMetrics { client }
+
     /** True once [init] has run with an enabled config. */
     @JvmStatic public val isInitialized: Boolean get() = client != null
 

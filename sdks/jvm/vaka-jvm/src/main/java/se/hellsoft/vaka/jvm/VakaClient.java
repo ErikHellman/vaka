@@ -28,6 +28,7 @@ import se.hellsoft.vaka.jvm.internal.Exceptions;
 import se.hellsoft.vaka.jvm.internal.HttpTransport;
 import se.hellsoft.vaka.jvm.internal.Json;
 import se.hellsoft.vaka.jvm.internal.Logger;
+import se.hellsoft.vaka.jvm.internal.MetricsAggregator;
 import se.hellsoft.vaka.jvm.internal.Transport;
 
 /**
@@ -73,6 +74,8 @@ public final class VakaClient implements AutoCloseable {
     private volatile boolean sessionEnded;
 
     private final FlagCache flagCache;
+    private final MetricsAggregator metricsAggregator;
+    private final Metrics metrics = new Metrics(() -> this);
     private Thread.UncaughtExceptionHandler previousHandler;
     private Thread.UncaughtExceptionHandler installedHandler;
     private Thread shutdownHook;
@@ -99,6 +102,9 @@ public final class VakaClient implements AutoCloseable {
         });
         long interval = Math.max(10, options.flushInterval.toMillis());
         executor.scheduleWithFixedDelay(() -> drain(false), interval, interval, TimeUnit.MILLISECONDS);
+        this.metricsAggregator = new MetricsAggregator(log);
+        long metricsInterval = Math.max(10, options.metricsFlushInterval.toMillis());
+        executor.scheduleWithFixedDelay(this::flushMetrics, metricsInterval, metricsInterval, TimeUnit.MILLISECONDS);
         this.otel = options.openTelemetry ? OpenTelemetrySetup.create(options, this, log) : null;
         this.sessionId = options.sessions ? UUID.randomUUID().toString() : null;
         if (sessionId != null) enqueue(sessionItem("ok"));
@@ -211,6 +217,23 @@ public final class VakaClient implements AutoCloseable {
         enqueue(item);
         if ("main".equals(thread.getName())) endSession("crashed");
         flush(Duration.ofSeconds(2));
+    }
+
+    // ------------------------------------------------------------------ metrics
+
+    /** Custom metrics recorded by this client; see {@link Metrics}. */
+    public Metrics metrics() { return metrics; }
+
+    void recordMetric(String kind, String name, Object value, Map<String, ?> tags, String unit) {
+        if (closed.get()) return;
+        SpanContext span = Span.current().getSpanContext();
+        metricsAggregator.add(kind, name, value, tags, unit, span.isValid() ? span.getTraceId() : null);
+    }
+
+    /** Moves aggregated metrics to the send queue. */
+    private void flushMetrics() {
+        if (metricsAggregator.size() == 0) return;
+        for (Map<String, Object> item : metricsAggregator.drain(options.release, options.environment)) enqueue(item);
     }
 
     // ------------------------------------------------------------------ feedback
@@ -503,6 +526,7 @@ public final class VakaClient implements AutoCloseable {
 
     /** Sends everything queued; returns false if that did not finish within {@code timeout}. */
     public boolean flush(Duration timeout) {
+        if (!closed.get()) flushMetrics();
         Future<?> f;
         try {
             f = executor.submit(() -> drain(true));
@@ -526,6 +550,9 @@ public final class VakaClient implements AutoCloseable {
     public void close() { close(Duration.ofSeconds(3)); }
 
     public void close(Duration timeout) {
+        if (closed.get()) return;
+        // Before marking closed: enqueue drops everything but sessions after close.
+        flushMetrics();
         if (!closed.compareAndSet(false, true)) return;
         endSession("exited");
         flush(timeout);

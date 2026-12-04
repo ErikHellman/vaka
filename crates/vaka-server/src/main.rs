@@ -31,6 +31,9 @@ mod live;
 mod lookups;
 mod maintenance;
 mod mcp;
+mod metric_alerts;
+mod metrics;
+mod metrics_otlp;
 mod migrate_db;
 mod models;
 mod netguard;
@@ -41,7 +44,9 @@ mod otel;
 mod otp;
 mod ownership;
 mod perf;
+mod perfissues;
 mod processor;
+mod profiling;
 mod product;
 mod projects;
 mod query;
@@ -49,6 +54,7 @@ mod ratelimit;
 mod readonly;
 mod replay;
 mod s3;
+mod spaninsights;
 mod scrub;
 mod secretbox;
 mod sms;
@@ -143,12 +149,15 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("VAKA_READ_ONLY is set: metadata writes are refused");
     }
     processor::spawn(state.clone(), work_rx);
+    profiling::spawn(state.clone());
+    metrics::spawn(state.clone());
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
     ingest_controls::spawn_flusher(state.clone());
     alerts::spawn_digest_scheduler(state.clone());
     alerts::spawn_delivery_worker(state.clone());
     monitors::spawn_scheduler(state.clone());
+    perfissues::spawn(state.clone());
     feedback::spawn_worker(state.clone());
     attachments::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
@@ -219,6 +228,8 @@ async fn main() -> anyhow::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
+    // Metrics are aggregated in memory: write what is buffered before exiting.
+    metrics::flush(&state).await;
     Ok(())
 }
 

@@ -19,7 +19,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `captureErrors` | `true` | Uncaught errors and unhandled rejections |
 | `breadcrumbs` | `true` | Clicks, navigation, console warnings/errors, and fetch requests (`http` with method, URL, status and duration) |
 | `sessions` | `true` | A per-tab session id (in `sessionStorage`, rotated after 30 idle minutes) on every item, for session timelines. No cookies, nothing shared across tabs or sites |
-| `tracesSampleRate` | `0` | Fraction of page loads to trace: a `pageload` span, an `http.client` span per fetch and a `web.vitals` span (LCP, INP, CLS, FCP, TTFB) when the page is hidden. Errors on traced pages carry the trace id |
+| `tracesSampleRate` | `0` | Fraction of page loads to trace: a `pageload` span (with FCP), `resource.script` / `resource.css` spans for render-blocking files (Chromium), an `http.client` span per fetch and a `web.vitals` span (LCP, INP, CLS, FCP, TTFB) when the page is hidden. Errors on traced pages carry the trace id |
 | `tracePropagationTargets` | same origin | URL prefixes (or RegExps) whose fetches get a W3C `traceparent` header so your backend can continue the trace |
 | `flags` | `false` | Load feature flags on init (and after `identify`); their values are attached to every item |
 | `distinctId` | session id | Stable id for flag bucketing before `identify()` |
@@ -27,6 +27,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `errorSampleRate` | `1` | Fraction of errors to send |
 | `ignoreLocalhost` | `false` | Send nothing from localhost |
 | `beforeSend` | | `(item) => item \| null` to edit or drop data |
+| `metricsFlushIntervalMs` | `10000` | How often aggregated [custom metrics](#custom-metrics) are sent |
 | `debug` | `false` | Log to the console |
 
 Script tag attributes: `data-key`, `data-endpoint`, `data-release`, `data-environment`,
@@ -89,6 +90,24 @@ onUnhandledError((eventId) => ...)      // after an uncaught error is captured; 
 ```
 
 Data is batched and sent every few seconds, and with `navigator.sendBeacon` when the page is hidden.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets are aggregated in memory and sent every 10 seconds, on
+`flush()` and when the page is hidden, with the trace id on traced pages. Query them with
+`list_metrics` and `query_metric`; see [metrics](metrics.md).
+
+```ts
+import { metrics } from '@hellsoft/vaka-browser';   // script tag: Vaka.metrics
+
+metrics.count('checkout.completed', 1, { tags: { plan: 'pro' } });
+metrics.gauge('cart.items', cart.length);
+metrics.distribution('search.latency', ms, { unit: 'millisecond' });
+metrics.set('active.accounts', account.id);   // unique count; hashed by Vaka
+const results = await metrics.timing('search.run', () => search(q));   // duration in ms
+```
+
+Keep tag values low-cardinality (no user ids or raw URLs).
 
 ## User feedback
 

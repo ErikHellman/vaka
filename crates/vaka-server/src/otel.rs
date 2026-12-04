@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 pub enum Signal {
     Traces,
     Logs,
+    Metrics,
 }
 
 /// Decode an OTLP request body into OTLP/JSON. Returns the value and whether it was protobuf.
@@ -39,6 +40,10 @@ pub fn decode(signal: Signal, content_type: &str, body: &[u8]) -> Result<(Value,
             let r = opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest::decode(body).map_err(|e| format!("request body is not valid OTLP protobuf: {e}"))?;
             serde_json::to_value(&r).map_err(|e| e.to_string())?
         }
+        Signal::Metrics => {
+            let r = opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest::decode(body).map_err(|e| format!("request body is not valid OTLP protobuf: {e}"))?;
+            serde_json::to_value(&r).map_err(|e| e.to_string())?
+        }
     };
     Ok((v, true))
 }
@@ -57,10 +62,19 @@ pub fn response(signal: Signal, proto: bool, rejected: i64, message: &str) -> (V
                 let partial = (rejected > 0).then(|| ExportLogsPartialSuccess { rejected_log_records: rejected, error_message: message.to_string() });
                 ExportLogsServiceResponse { partial_success: partial }.encode_to_vec()
             }
+            Signal::Metrics => {
+                use opentelemetry_proto::tonic::collector::metrics::v1::{ExportMetricsPartialSuccess, ExportMetricsServiceResponse};
+                let partial = (rejected > 0).then(|| ExportMetricsPartialSuccess { rejected_data_points: rejected, error_message: message.to_string() });
+                ExportMetricsServiceResponse { partial_success: partial }.encode_to_vec()
+            }
         };
         (bytes, "application/x-protobuf")
     } else {
-        let key = if signal == Signal::Traces { "rejectedSpans" } else { "rejectedLogRecords" };
+        let key = match signal {
+            Signal::Traces => "rejectedSpans",
+            Signal::Logs => "rejectedLogRecords",
+            Signal::Metrics => "rejectedDataPoints",
+        };
         let v = if rejected > 0 { json!({"partialSuccess": {key: rejected.to_string(), "errorMessage": message}}) } else { json!({}) };
         (v.to_string().into_bytes(), "application/json")
     }
@@ -70,7 +84,7 @@ pub fn response(signal: Signal, proto: bool, rejected: i64, message: &str) -> (V
 // OTLP/JSON helpers (lenient: camelCase or snake_case, numbers as strings or numbers)
 // ---------------------------------------------------------------------------
 
-fn field<'a>(v: &'a Value, names: &[&str]) -> &'a Value {
+pub(crate) fn field<'a>(v: &'a Value, names: &[&str]) -> &'a Value {
     for n in names {
         if let Some(x) = v.get(*n) {
             if !x.is_null() {
@@ -81,11 +95,11 @@ fn field<'a>(v: &'a Value, names: &[&str]) -> &'a Value {
     &Value::Null
 }
 
-fn arr<'a>(v: &'a Value, names: &[&str]) -> impl Iterator<Item = &'a Value> {
+pub(crate) fn arr<'a>(v: &'a Value, names: &[&str]) -> impl Iterator<Item = &'a Value> {
     field(v, names).as_array().map(|a| a.iter()).into_iter().flatten()
 }
 
-fn int(v: &Value) -> Option<i128> {
+pub(crate) fn int(v: &Value) -> Option<i128> {
     match v {
         Value::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)).or_else(|| n.as_f64().map(|f| f as i128)),
         Value::String(s) => s.trim().parse().ok(),
@@ -94,7 +108,7 @@ fn int(v: &Value) -> Option<i128> {
 }
 
 /// Nanoseconds since the epoch to milliseconds.
-fn nanos_ms(v: &Value) -> Option<i64> {
+pub(crate) fn nanos_ms(v: &Value) -> Option<i64> {
     int(v).filter(|n| *n > 0).map(|n| (n / 1_000_000) as i64)
 }
 
@@ -116,7 +130,7 @@ fn any_value(v: &Value) -> Value {
 }
 
 /// OTLP attributes ([{key, value}]) as a map.
-fn attrs(list: &Value) -> BTreeMap<String, Value> {
+pub(crate) fn attrs(list: &Value) -> BTreeMap<String, Value> {
     list.as_array()
         .into_iter()
         .flatten()
@@ -124,7 +138,7 @@ fn attrs(list: &Value) -> BTreeMap<String, Value> {
         .collect()
 }
 
-fn text(v: Option<&Value>) -> Option<String> {
+pub(crate) fn text(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -140,12 +154,12 @@ fn captured_by_sdk(a: &BTreeMap<String, Value>) -> bool {
     a.get("vaka.error_captured").is_some_and(|v| v.as_bool().unwrap_or(false) || v.as_str() == Some("true"))
 }
 
-fn first(a: &BTreeMap<String, Value>, keys: &[&str]) -> Option<String> {
+pub(crate) fn first(a: &BTreeMap<String, Value>, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| text(a.get(*k)))
 }
 
 /// Trace and span ids are hex in OTLP/JSON; some exporters send base64.
-fn id(v: &Value) -> String {
+pub(crate) fn id(v: &Value) -> String {
     let s = v.as_str().unwrap_or("").trim();
     if s.is_empty() || s.chars().all(|c| c == '0') {
         return String::new();
@@ -167,14 +181,14 @@ fn enum_code(v: &Value, names: &[&str]) -> i64 {
     names.iter().position(|n| s.ends_with(n)).map(|i| i as i64).unwrap_or(0)
 }
 
-struct Resource {
-    service: String,
-    release: Option<String>,
-    environment: Option<String>,
-    platform: Option<String>,
+pub(crate) struct Resource {
+    pub service: String,
+    pub release: Option<String>,
+    pub environment: Option<String>,
+    pub platform: Option<String>,
 }
 
-fn resource(r: &Value) -> Resource {
+pub(crate) fn resource(r: &Value) -> Resource {
     let a = attrs(field(field(r, &["resource"]), &["attributes"]));
     let platform = first(&a, &["telemetry.sdk.language"]).map(|l| {
         match l.as_str() {

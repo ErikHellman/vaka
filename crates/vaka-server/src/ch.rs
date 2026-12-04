@@ -321,6 +321,57 @@ PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, monitor_id, timestamp)
 TTL toDateTime(timestamp) + toIntervalDay(retention_days);
 
+CREATE TABLE IF NOT EXISTS profile_samples (
+    project_id LowCardinality(String),
+    profile_id String,
+    timestamp DateTime64(3, 'UTC'),
+    transaction String,
+    trace_id String,
+    span_id String,
+    release String,
+    environment LowCardinality(String),
+    platform LowCardinality(String),
+    service LowCardinality(String),
+    thread String,
+    stack_hash String,
+    functions Array(String),
+    modules Array(String),
+    files Array(String),
+    lines Array(UInt32),
+    in_app Array(UInt8),
+    samples UInt32,
+    weight_ms Float64,
+    retention_days UInt16,
+    INDEX trace_idx trace_id TYPE bloom_filter GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, transaction, timestamp)
+TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+CREATE TABLE IF NOT EXISTS metrics (
+    project_id LowCardinality(String),
+    name String,
+    kind LowCardinality(String),
+    unit LowCardinality(String),
+    timestamp DateTime('UTC'),
+    tags Map(String, String),
+    release String,
+    environment LowCardinality(String),
+    count UInt64,
+    sum Float64,
+    min Float64,
+    max Float64,
+    last Float64,
+    last_at DateTime64(3, 'UTC'),
+    values Array(Float64),
+    set_hashes Array(UInt64),
+    trace_ids Array(String),
+    retention_days UInt16
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, name, timestamp)
+TTL timestamp + toIntervalDay(retention_days);
+
 CREATE TABLE IF NOT EXISTS ingest_outcomes (
     timestamp DateTime64(3, 'UTC'),
     project_id LowCardinality(String),
@@ -376,6 +427,31 @@ CREATE TABLE IF NOT EXISTS replay_segments (
 PARTITION BY toYYYYMM(start_ts)
 ORDER BY (project_id, replay_id, segment)
 TTL toDateTime(start_ts) + toIntervalDay(retention_days);
+
+CREATE TABLE IF NOT EXISTS perf_issue_occurrences (
+    project_id LowCardinality(String),
+    issue_id String,
+    fingerprint String,
+    detector LowCardinality(String),
+    timestamp DateTime64(3, 'UTC'),
+    trace_id String,
+    transaction String,
+    release String,
+    environment LowCardinality(String),
+    parent_span_id String,
+    span_ids Array(String),
+    offender String,
+    span_count UInt32,
+    total_ms Float64,
+    max_ms Float64,
+    savings_ms Float64,
+    weight UInt32,
+    evidence String,
+    retention_days UInt16
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, issue_id, timestamp)
+TTL toDateTime(timestamp) + toIntervalDay(retention_days);
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and

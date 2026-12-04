@@ -72,6 +72,9 @@ type Config struct {
 	InAppInclude []string
 	// FlushInterval is how often queued items are sent. Default 5 s.
 	FlushInterval time.Duration
+	// MetricsFlushInterval is how often aggregated custom metrics (Count, Gauge,
+	// Distribution, Set, Timing) are sent. Default 10 s.
+	MetricsFlushInterval time.Duration
 	// HTTPClient is used for ingest and flag requests. Default: a client with a 10 s timeout.
 	HTTPClient *http.Client
 	// BeforeSend may change or drop (return nil) any item before it is queued.
@@ -83,14 +86,16 @@ type Config struct {
 // Client sends data to Vaka. Create one with Init; the package-level functions use the
 // client Init made last. All methods are safe on a nil or disabled client.
 type Client struct {
-	cfg       Config
-	transport *transport
-	scope     *Scope
-	inApp     []string
-	session   *session
-	otel      *otelProviders
-	disabled  atomic.Bool
-	closeOnce sync.Once
+	cfg         Config
+	transport   *transport
+	scope       *Scope
+	inApp       []string
+	session     *session
+	otel        *otelProviders
+	metrics     *aggregator
+	stopMetrics chan struct{}
+	disabled    atomic.Bool
+	closeOnce   sync.Once
 }
 
 var current atomic.Pointer[Client]
@@ -125,6 +130,9 @@ func Init(cfg Config) (*Client, error) {
 		return nil, err
 	}
 	c.otel = otelp
+	c.metrics = newAggregator(c.logf)
+	c.stopMetrics = make(chan struct{})
+	go c.metricsLoop(c.stopMetrics)
 	current.Store(c)
 	if !cfg.DisableSessions {
 		c.startSession()
@@ -158,6 +166,9 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = 5 * time.Second
+	}
+	if cfg.MetricsFlushInterval <= 0 {
+		cfg.MetricsFlushInterval = 10 * time.Second
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 10 * time.Second}
@@ -211,12 +222,13 @@ func (c *Client) Scope() *Scope {
 	return c.scope
 }
 
-// Flush sends everything queued, including OpenTelemetry spans and logs, and waits until
-// it is sent or ctx is done.
+// Flush sends everything queued, including aggregated custom metrics and OpenTelemetry
+// spans and logs, and waits until it is sent or ctx is done.
 func (c *Client) Flush(ctx context.Context) error {
 	if !c.enabled() {
 		return nil
 	}
+	c.flushMetrics()
 	err := c.transport.flush(ctx)
 	if c.otel != nil {
 		if e := c.otel.flush(ctx); err == nil {
@@ -234,6 +246,10 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	}
 	var err error
 	c.closeOnce.Do(func() {
+		if c.stopMetrics != nil {
+			close(c.stopMetrics)
+		}
+		c.flushMetrics()
 		c.endSession("exited")
 		if c.otel != nil {
 			err = c.otel.shutdown(ctx)

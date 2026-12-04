@@ -1,6 +1,7 @@
 package vaka
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -82,7 +83,12 @@ func MiddlewareWithOptions(next http.Handler, opts MiddlewareOptions) http.Handl
 				panic(v)
 			}
 		}()
-		next.ServeHTTP(rec, r2)
+		withProfileLabels(ctx, func(lctx context.Context) {
+			if lctx != ctx {
+				r2 = r2.WithContext(lctx)
+			}
+			next.ServeHTTP(rec, r2)
+		})
 	})
 }
 

@@ -59,7 +59,7 @@ pub async fn project_json(state: &AppState, proj: &ProjectInfo, include_keys: bo
 
 const ISSUE_COLS: &str = "i.id, i.short_id, i.project_id, i.fingerprint, i.title, i.culprit, i.level, i.platform, i.status, i.assignee_id, \
     i.first_seen, i.last_seen, i.times_seen, i.first_release, i.last_release, i.resolved_at, i.resolved_in_release, i.regressed_at, \
-    i.ignored_until, i.owners, p.slug AS project_slug, u.email AS assignee_email, mi.short_id AS merged_short_id";
+    i.ignored_until, i.owners, i.kind, p.slug AS project_slug, u.email AS assignee_email, mi.short_id AS merged_short_id";
 
 fn issue_json(state: &AppState, r: &sqlx::any::AnyRow) -> Value {
     let slug = r.s("project_slug");
@@ -73,6 +73,7 @@ fn issue_json(state: &AppState, r: &sqlx::any::AnyRow) -> Value {
         "culprit": r.s("culprit"),
         "level": r.s("level"),
         "platform": r.s("platform"),
+        "kind": if r.s("kind").is_empty() { "error".to_string() } else { r.s("kind") },
         "status": r.s("status"),
         "assignee": r.os("assignee_email"),
         "owners": r.s("owners").split_whitespace().collect::<Vec<_>>(),
@@ -144,6 +145,8 @@ pub struct IssueListParams {
     /// last_seen (default), first_seen, times_seen, events (in window), users (in window)
     pub sort: Option<String>,
     pub limit: Option<i64>,
+    /// error or performance (default both)
+    pub kind: Option<String>,
 }
 
 pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParams) -> QResult<Value> {
@@ -176,10 +179,13 @@ pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParam
             &ch_params,
         )
         .await?;
-    let count_map: std::collections::HashMap<String, (i64, i64)> = counts
+    let mut count_map: std::collections::HashMap<String, (i64, i64)> = counts
         .iter()
         .map(|r| (r["issue_id"].as_str().unwrap_or("").to_string(), (r["events"].as_i64().unwrap_or(0), r["users"].as_i64().unwrap_or(0))))
         .collect();
+    for (id, n) in crate::perfissues::counts(state, &project.id, since, params.release.as_deref(), params.environment.as_deref()).await? {
+        count_map.insert(id, (n, 0));
+    }
 
     let mut sql = format!("{} WHERE i.project_id = $1", issue_select());
     if status != "all" {
@@ -192,6 +198,12 @@ pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParam
         sql.push_str(" AND (LOWER(i.title) LIKE $3 OR LOWER(i.culprit) LIKE $3)");
     } else {
         sql.push_str(" AND $3 = $3");
+    }
+    match params.kind.as_deref().unwrap_or("") {
+        "" | "all" => {}
+        "error" => sql.push_str(" AND i.kind = 'error'"),
+        "performance" => sql.push_str(" AND i.kind = 'performance'"),
+        _ => return Err(ApiError::bad("kind must be error or performance")),
     }
     let windowed = params.release.is_some() || params.environment.is_some();
     sql.push_str(match sort.as_str() {
@@ -291,6 +303,9 @@ async fn late_symbolicate(state: &AppState, project_id: &str, ev: &mut Value) {
 
 pub async fn get_issue(state: &AppState, p: &Principal, id: &str) -> QResult<Value> {
     let mut issue = issue_for(state, p, id).await?;
+    if issue["kind"] == "performance" {
+        return crate::perfissues::issue_details(state, issue).await;
+    }
     let issue_id = issue["id"].as_str().unwrap_or("").to_string();
     let project_id = issue["project_id"].as_str().unwrap_or("").to_string();
     let params = [("p", project_id.clone()), ("i", issue_id.clone())];
@@ -376,6 +391,9 @@ pub async fn get_issue(state: &AppState, p: &Principal, id: &str) -> QResult<Val
 
 pub async fn list_issue_events(state: &AppState, p: &Principal, id: &str, limit: Option<i64>) -> QResult<Value> {
     let issue = issue_for(state, p, id).await?;
+    if issue["kind"] == "performance" {
+        return crate::perfissues::list_occurrences(state, &issue, limit).await;
+    }
     let rows = state
         .ch
         .query(

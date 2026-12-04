@@ -17,6 +17,8 @@ final class Client {
     let feedback: FeedbackSender
     private var buffer: [[String: Any]] = []
     private var timer: DispatchSourceTimer?
+    private var metricsTimer: DispatchSourceTimer?
+    let metrics: MetricsAggregator
     private var observers: [NSObjectProtocol] = []
     private var watchdog: HangWatchdog?
     /// Set while the main thread is hung, so a kill during the hang ends the session as abnormal.
@@ -64,6 +66,9 @@ final class Client {
         feedback = FeedbackSender(endpoint: options.endpoint, key: options.key, directory: dir) { msg in
             if debug { print("[Vaka] \(msg)") }
         }
+        metrics = MetricsAggregator { msg in
+            if debug { print("[Vaka] \(msg)") }
+        }
         tags = options.tags
         anonId = Client.loadAnonId()
         device = DeviceInfo.device(appVersion: options.release)
@@ -98,6 +103,13 @@ final class Client {
         t.setEventHandler { [weak self] in self?.flushLocked() }
         t.resume()
         timer = t
+
+        let every = options.metricsFlushInterval > 0 ? options.metricsFlushInterval : 10
+        let mt = DispatchSource.makeTimerSource(queue: q)
+        mt.schedule(deadline: .now() + every, repeating: every)
+        mt.setEventHandler { [weak self] in self?.drainMetricsLocked() }
+        mt.resume()
+        metricsTimer = mt
 
         if options.sessionTracking { observeLifecycle() }
         if options.appHangDetection && options.appHangThreshold > 0 { startHangDetection() }
@@ -259,6 +271,7 @@ final class Client {
     }
 
     private func terminate() {
+        drainMetricsLocked(send: false)
         if let s = session { endSession(at: s.backgroundSince ?? Date()) }
         writeScope()
         transport.persist(buffer)
@@ -430,6 +443,7 @@ final class Client {
     /// For tests: flush and wait until the queue is empty (or `timeout` passes).
     func flushAndWait(timeout: TimeInterval = 10) -> Bool {
         q.sync {
+            drainMetricsLocked(send: false)
             transport.persist(buffer)
             buffer.removeAll()
         }
@@ -447,12 +461,21 @@ final class Client {
     var pendingCount: Int { transport.pendingCount }
 
     private func flushLocked() {
+        drainMetricsLocked(send: false)
         if !buffer.isEmpty {
             transport.persist(buffer)
             buffer.removeAll()
         }
         transport.sendPending()
         feedback.sendPending()
+    }
+
+    /// Runs on `q`: move buffered metrics into the send buffer. With `send`, a full buffer is flushed.
+    private func drainMetricsLocked(send: Bool = true) {
+        let items = metrics.drain(release: options.release, environment: options.environment)
+        if items.isEmpty { return }
+        buffer.append(contentsOf: items)
+        if send && buffer.count >= options.maxBatchSize { flushLocked() }
     }
 
     private func enqueue(_ item: [String: Any]) {

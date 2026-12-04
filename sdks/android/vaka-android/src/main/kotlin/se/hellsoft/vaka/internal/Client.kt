@@ -45,6 +45,7 @@ internal class Client(
     private val breadcrumbs = ArrayDeque<Map<String, Any?>>()
     private val tags = LinkedHashMap(config.tags)
     private val feedback = feedbackDir?.let { FeedbackStore(it, MAX_PENDING_FEEDBACK, log) }
+    private val metrics = MetricsAggregator(log)
 
     /** Id of the last error or message reported in this process. */
     @Volatile var lastEventId: String? = null
@@ -80,6 +81,8 @@ internal class Client(
         val crashedSessions = reportNativeCrashes()
         closePreviousSession(crashedSessions)
         executor.scheduleWithFixedDelay({ tick() }, config.flushIntervalMillis, config.flushIntervalMillis, TimeUnit.MILLISECONDS)
+        val metricsInterval = config.metricsFlushIntervalMillis.coerceAtLeast(10)
+        executor.scheduleWithFixedDelay({ flushMetrics() }, metricsInterval, metricsInterval, TimeUnit.MILLISECONDS)
         // Crashes and the previous session's end from the last run go out right away.
         flushSoon()
     }
@@ -180,7 +183,20 @@ internal class Client(
     }
 
     fun flush() {
+        flushMetrics()
         executor.execute { drain(force = true) }
+    }
+
+    /** Records one custom metric data point; see [se.hellsoft.vaka.VakaMetrics]. */
+    fun recordMetric(kind: String, name: String, value: Any, tags: Map<String, Any?>?, unit: String?) {
+        if (!config.enabled) return
+        metrics.add(kind, name, value, tags, unit)
+    }
+
+    /** Moves aggregated metrics to the send queue (before a flush, so they go out with it). */
+    fun flushMetrics() {
+        if (metrics.size == 0) return
+        for (item in metrics.drain(config.release, config.environment, clock.now())) enqueue(item)
     }
 
     /** Returns the event id of the crash that ended the previous run, once; null if none. */
