@@ -11,7 +11,7 @@ namespace Vaka;
 /// returned handle until exit; disposing it ends the session and flushes queued data.
 /// Every method is a no-op before <c>Init</c> or when no ingest key is configured.
 /// </summary>
-public static class VakaSdk
+public static partial class VakaSdk
 {
     /// <summary>SDK name sent with every batch.</summary>
     public const string SdkName = "vaka-dotnet";
@@ -83,8 +83,17 @@ public static class VakaSdk
         }
     }
 
-    /// <summary>Send everything queued and wait up to <paramref name="timeout"/> (default 2 s). Returns false on timeout.</summary>
-    public static bool Flush(TimeSpan? timeout = null) => _client?.Transport.Flush(timeout ?? TimeSpan.FromSeconds(2)) ?? false;
+    /// <summary>
+    /// Send everything queued, including buffered <see cref="Metrics"/>, and wait up to <paramref name="timeout"/>
+    /// (default 2 s). Returns false on timeout.
+    /// </summary>
+    public static bool Flush(TimeSpan? timeout = null)
+    {
+        var c = _client;
+        if (c is null) return false;
+        c.FlushMetrics();
+        return c.Transport.Flush(timeout ?? TimeSpan.FromSeconds(2));
+    }
 
     /// <summary>Report an exception. Returns the event id, or <c>null</c> when nothing was sent.</summary>
     /// <param name="exception">The exception, with its inner exceptions.</param>
@@ -234,6 +243,8 @@ public static class VakaSdk
         public readonly Transport Transport;
         public readonly string AnonId = NewId();
         public VakaFlags Flags = VakaFlags.Empty;
+        public readonly MetricsAggregator Metrics;
+        private readonly System.Threading.Timer _metricsTimer;
         private readonly object _sessionLock = new();
         private Session? _session;
         private int _shutdown;
@@ -250,6 +261,20 @@ public static class VakaSdk
         {
             Options = options;
             Transport = new Transport(options);
+            Metrics = new MetricsAggregator(Transport.Log);
+            var every = options.MetricsFlushInterval > TimeSpan.Zero ? options.MetricsFlushInterval : TimeSpan.FromSeconds(10);
+            // System.Threading.Timer callbacks run on pool threads and do not keep the process alive.
+            _metricsTimer = new System.Threading.Timer(_ => FlushMetrics(), null, every, every);
+        }
+
+        /// <summary>Move buffered metrics into the send queue (through <see cref="VakaOptions.BeforeSend"/>).</summary>
+        public void FlushMetrics()
+        {
+            try
+            {
+                foreach (var item in Metrics.Drain(Options.Release, Options.Environment)) Enqueue(item);
+            }
+            catch (Exception e) { Transport.Log("metrics flush failed: " + e.Message); }
         }
 
         public string? SessionId { get { lock (_sessionLock) return _session?.Id; } }
@@ -417,6 +442,7 @@ public static class VakaSdk
             CaptureException(ex, e.IsTerminating ? VakaLevel.Fatal : VakaLevel.Error, handled: false, s => s.SetTag("mechanism", "AppDomain.UnhandledException"));
             if (e.IsTerminating)
             {
+                FlushMetrics();
                 EndSession("crashed");
                 Transport.Flush(Options.ShutdownTimeout);
             }
@@ -436,6 +462,8 @@ public static class VakaSdk
             AppDomain.CurrentDomain.UnhandledException -= OnUnhandled;
             TaskScheduler.UnobservedTaskException -= OnUnobserved;
             AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            _metricsTimer.Dispose();
+            FlushMetrics();
             EndSession("exited");
             Transport.Stop(Options.ShutdownTimeout);
         }

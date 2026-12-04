@@ -21,6 +21,7 @@ import java.util.Map;
  */
 public final class Vaka {
     private static volatile VakaClient current;
+    private static final Metrics METRICS = new Metrics(() -> current);
 
     private Vaka() {}
 
@@ -121,6 +122,13 @@ public final class Vaka {
         VakaClient c = current;
         if (c != null) c.track(name, props);
     }
+
+    /**
+     * Custom metrics (counters, gauges, distributions, sets) for the current instance:
+     * {@code Vaka.metrics().count("checkout.completed", 1, Map.of("region", "eu"))}. Safe to keep
+     * in a field; a no-op while the SDK is not initialised.
+     */
+    public static Metrics metrics() { return METRICS; }
 
     /** Evaluates feature flags for a distinct id (blocking HTTP call, cached briefly). */
     public static Flags flags(String distinctId) { return flags(FlagRequest.forDistinctId(distinctId)); }

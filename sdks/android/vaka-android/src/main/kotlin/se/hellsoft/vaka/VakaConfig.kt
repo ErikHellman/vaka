@@ -21,6 +21,7 @@ package se.hellsoft.vaka
  * @property anrTimeoutMillis how long the main thread may be blocked before it counts as an ANR.
  * @property sessionTracking report sessions for crash-free users/sessions (release health).
  * @property flushIntervalMillis how often queued items are sent.
+ * @property metricsFlushIntervalMillis how often aggregated custom metrics ([Vaka.metrics]) are sent.
  * @property maxBatchSize send as soon as this many items are queued.
  * @property maxQueueSize oldest items are dropped beyond this many queued on disk.
  * @property sessionTimeoutMillis background time after which a session ends.
@@ -42,6 +43,7 @@ public data class VakaConfig(
     val anrTimeoutMillis: Long = 5_000,
     val sessionTracking: Boolean = true,
     val flushIntervalMillis: Long = 10_000,
+    val metricsFlushIntervalMillis: Long = 10_000,
     val maxBatchSize: Int = 50,
     val maxQueueSize: Int = 1000,
     val sessionTimeoutMillis: Long = 30_000,

@@ -405,3 +405,116 @@ final class IntegrationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: crash.path))
     }
 }
+
+final class MetricsTests: XCTestCase {
+    func pendingItems(_ dir: URL) -> [[String: Any]] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir.appendingPathComponent("pending"), includingPropertiesForKeys: nil)) ?? []
+        return files.flatMap { f -> [[String: Any]] in
+            guard let d = try? Data(contentsOf: f), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [] }
+            return o["items"] as? [[String: Any]] ?? []
+        }
+    }
+
+    func testAggregatedPerSeriesAndSentAsMetricItemsOnFlush() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("vaka-metrics-\(UUID().uuidString)")
+        // Unreachable endpoint: batches stay on disk where the test can read them.
+        Vaka.start(Vaka.Options(key: "vk_test", endpoint: URL(string: "http://127.0.0.1:9")!, release: "1.2.3", environment: "test",
+                                crashReporting: false, sessionTracking: false, appHangDetection: false, flushInterval: 3600,
+                                metricsFlushInterval: 3600, storageDirectory: dir))
+        let client = try XCTUnwrap(Vaka.client)
+        XCTAssertEqual(client.options.storageDirectory, dir, "another test started the SDK first")
+
+        Vaka.metrics.count("checkout.completed", 1, tags: ["region": "eu"])
+        Vaka.metrics.count("checkout.completed", 2, tags: ["region": "eu"])
+        Vaka.metrics.count("checkout.completed", tags: ["region": "us"])
+        for v in [10.0, 20, 30] { Vaka.metrics.distribution("db.query", v, unit: "millisecond") }
+        Vaka.metrics.gauge("queue.depth", 5)
+        Vaka.metrics.gauge("queue.depth", 3)
+        Vaka.metrics.set("active.accounts", "a")
+        Vaka.metrics.set("active.accounts", "a")
+        Vaka.metrics.set("active.accounts", "b")
+        Vaka.metrics.count("bad name!")
+        XCTAssertEqual(Vaka.metrics.timing("job.run") { 7 }, 7)
+        let r = await Vaka.metrics.timing("job.async") { () async -> Int in
+            try? await Task.sleep(nanoseconds: 1_000_000)
+            return 8
+        }
+        XCTAssertEqual(r, 8)
+        XCTAssertEqual(client.metrics.count, 7)
+
+        Vaka.flush()
+        _ = client.lastEventId // waits for the flush on the SDK queue
+        XCTAssertEqual(client.metrics.count, 0)
+        let m = pendingItems(dir).filter { $0["type"] as? String == "metric" }
+        func by(_ name: String, _ region: String? = nil) -> [[String: Any]] {
+            m.filter { $0["name"] as? String == name && (region == nil || ($0["tags"] as? [String: String])?["region"] == region) }
+        }
+        XCTAssertEqual(by("checkout.completed", "eu").first?["value"] as? Double, 3)
+        XCTAssertEqual(by("checkout.completed", "us").first?["value"] as? Double, 1)
+        XCTAssertEqual(by("checkout.completed", "eu").first?["kind"] as? String, "counter")
+
+        let d = try XCTUnwrap(by("db.query").first)
+        XCTAssertEqual(d["kind"] as? String, "distribution")
+        XCTAssertEqual(d["unit"] as? String, "millisecond")
+        XCTAssertEqual(d["count"] as? Int, 3)
+        XCTAssertEqual(d["sum"] as? Double, 60)
+        XCTAssertEqual(d["min"] as? Double, 10)
+        XCTAssertEqual(d["max"] as? Double, 30)
+        XCTAssertEqual(d["values"] as? [Double], [10, 20, 30])
+        XCTAssertNil(d["tags"])
+        XCTAssertNil(d["trace_id"])
+
+        let g = try XCTUnwrap(by("queue.depth").first)
+        XCTAssertEqual(g["kind"] as? String, "gauge")
+        XCTAssertEqual(g["value"] as? Double, 3)
+        XCTAssertEqual(g["count"] as? Int, 2)
+        XCTAssertEqual(g["sum"] as? Double, 8)
+        XCTAssertEqual(g["min"] as? Double, 3)
+        XCTAssertEqual(g["max"] as? Double, 5)
+        XCTAssertNil(g["unit"])
+
+        XCTAssertEqual((by("active.accounts").first?["values"] as? [String])?.sorted(), ["a", "b"])
+        XCTAssertEqual(by("active.accounts").first?["kind"] as? String, "set")
+        for name in ["job.run", "job.async"] {
+            let t = try XCTUnwrap(by(name).first)
+            XCTAssertEqual(t["unit"] as? String, "millisecond")
+            XCTAssertEqual(t["count"] as? Int, 1)
+            XCTAssertGreaterThanOrEqual(t["sum"] as? Double ?? -1, 0)
+        }
+        XCTAssertTrue(by("bad name!").isEmpty)
+        XCTAssertEqual(d["release"] as? String, "1.2.3")
+        XCTAssertEqual(d["environment"] as? String, "test")
+        let ts = try XCTUnwrap(d["timestamp"] as? String)
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        XCTAssertNotNil(parser.date(from: ts), ts)
+    }
+
+    func testAggregatorLimits() {
+        var logs: [String] = []
+        let a = MetricsAggregator { logs.append($0) }
+        for i in 0..<(MetricsAggregator.maxKeys + 5) { a.add(.counter, "c\(i)", value: 1, tags: [:], unit: nil) }
+        XCTAssertEqual(a.count, MetricsAggregator.maxKeys)
+        a.add(.counter, "", value: 1, tags: [:], unit: nil)
+        XCTAssertEqual(logs.count, 1)
+        _ = a.drain(release: "1", environment: "test")
+        for i in 0..<1500 { a.add(.distribution, "d", value: Double(i), tags: [:], unit: nil) }
+        for i in 0..<1500 { a.add(.set, "s", member: String(i), tags: [:], unit: nil) }
+        let tags = Dictionary(uniqueKeysWithValues: (0..<25).map { ("k\($0)", String(repeating: "x", count: 300)) })
+        a.add(.gauge, "g", value: .nan, tags: [:], unit: nil)
+        a.add(.gauge, "g", value: 1, tags: tags, unit: nil)
+        let items = a.drain(release: nil, environment: "test")
+        let d = items.first { $0["kind"] as? String == "distribution" }!
+        XCTAssertEqual((d["values"] as? [Double])?.count, MetricsAggregator.maxSamples)
+        XCTAssertEqual(d["count"] as? Int, 1500)
+        XCTAssertNil(d["release"])
+        XCTAssertEqual((items.first { $0["kind"] as? String == "set" }!["values"] as? [String])?.count, MetricsAggregator.maxSamples)
+        let g = items.first { $0["kind"] as? String == "gauge" }!
+        XCTAssertEqual(g["count"] as? Int, 1)
+        let gt = g["tags"] as? [String: String] ?? [:]
+        XCTAssertEqual(gt.count, MetricsAggregator.maxTags)
+        XCTAssertEqual(gt["k0"]?.count, MetricsAggregator.maxTagValue)
+        XCTAssertTrue(MetricsAggregator.isValidName("a.b-c_d/e:f"))
+        XCTAssertFalse(MetricsAggregator.isValidName(String(repeating: "a", count: 201)))
+    }
+}

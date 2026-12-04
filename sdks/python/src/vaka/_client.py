@@ -107,6 +107,7 @@ class Options:
         flags: bool = False,
         flag_properties: Optional[Mapping[str, Any]] = None,
         distinct_id: Optional[str] = None,
+        metrics_flush_interval: float = 10.0,
         debug: bool = False,
     ) -> None:
         env = os.environ
@@ -128,6 +129,7 @@ class Options:
         self.flags = flags
         self.flag_properties = dict(flag_properties or {})
         self.distinct_id = distinct_id
+        self.metrics_flush_interval = metrics_flush_interval
         self.debug = debug or env.get("VAKA_DEBUG", "") in ("1", "true")
 
 
@@ -146,6 +148,12 @@ class Client:
         self._prev_excepthook: Optional[Callable[..., Any]] = None
         self._prev_threading_hook: Optional[Callable[..., Any]] = None
         self._log_handler: Any = None
+        from .metrics import Aggregator
+
+        self.metrics: Optional[Aggregator] = Aggregator(self.log)
+        self._metrics_stop = threading.Event()
+        self._metrics_thread = threading.Thread(target=self._metrics_loop, name="vaka-metrics", daemon=True)
+        self._metrics_thread.start()
 
     # ----- common fields ---------------------------------------------------------------
 
@@ -406,12 +414,33 @@ class Client:
         hook = self._prev_threading_hook or threading.__excepthook__
         hook(args)
 
+    # ----- custom metrics --------------------------------------------------------------
+
+    def _metrics_loop(self) -> None:
+        interval = max(0.05, float(self.options.metrics_flush_interval or 10.0))
+        while not self._metrics_stop.wait(interval):
+            try:
+                self.flush_metrics()
+            except Exception as e:  # pragma: no cover
+                self.log(f"flushing metrics failed: {e!r}")
+
+    def flush_metrics(self) -> None:
+        """Send aggregated custom metrics through the normal queue (before_send applies)."""
+        agg = self.metrics
+        if agg is None or self.closed or not len(agg):
+            return
+        for item in agg.drain(self.options.release, self.options.environment):
+            self._send(item)
+
     def flush(self, timeout: float = 2.0) -> bool:
+        self.flush_metrics()
         return self.transport.flush(timeout)
 
     def close(self, timeout: float = 5.0) -> None:
         if self.closed:
             return
+        self._metrics_stop.set()
+        self.flush_metrics()
         self.end_session("exited")
         self.transport.close(timeout)
         self.closed = True
