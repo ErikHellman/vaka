@@ -234,6 +234,9 @@ pub struct EventItem {
     /// Feature flags active for this item: {"new_checkout": "on", "pricing": "b"}.
     #[serde(default)]
     pub flags: BTreeMap<String, Value>,
+    /// Groups (accounts) this event belongs to, by type: {"company": "acme", "workspace": "w1"}.
+    #[serde(default)]
+    pub groups: BTreeMap<String, Value>,
 }
 
 /// Flags as stored: at most 32, keys and values truncated, booleans as "true"/"false".

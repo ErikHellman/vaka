@@ -256,10 +256,13 @@ async fn single_kind(
         "events" => "event",
         "spans" => "span",
         "metrics" => "metric",
+        "users" => "user",
+        "groups" => "group",
+        "identify" => "identify",
         other => {
             return Err(IngestError(
                 StatusCode::NOT_FOUND,
-                format!("unknown ingest endpoint `{other}`: use errors, sessions, events, spans, metrics or batch"),
+                format!("unknown ingest endpoint `{other}`: use errors, sessions, events, spans, metrics, users, groups, identify or batch"),
             ))
         }
     };
@@ -648,6 +651,19 @@ async fn accept_items(
             }
             continue;
         }
+        if raw.get("type").and_then(|t| t.as_str()).is_some_and(crate::people::is_people_type) {
+            let work = match crate::people::parse_item(project, ctx, &salt, raw) {
+                Ok(crate::people::Parsed::Ops(rows)) => Work::Profile(rows),
+                Ok(crate::people::Parsed::Identity(row)) => Work::Identity(row),
+                Err(error) => {
+                    rejected.push(Rejected { index, error });
+                    continue;
+                }
+            };
+            enqueue(state, work).await?;
+            accepted += 1;
+            continue;
+        }
         if raw.get("type").and_then(|t| t.as_str()) == Some("profile") {
             match crate::profiling::accept(project, raw) {
                 Ok(()) => accepted += 1,
@@ -668,7 +684,7 @@ async fn accept_items(
             Err(e) => {
                 rejected.push(Rejected {
                     index,
-                    error: format!("invalid item: {e} (each item needs \"type\": \"error\" | \"session\" | \"event\" | \"span\" | \"metric\" | \"feedback\" | \"profile\")"),
+                    error: format!("invalid item: {e} (each item needs \"type\": \"error\" | \"session\" | \"event\" | \"span\" | \"metric\" | \"feedback\" | \"profile\" | \"user\" | \"group\" | \"identify\")"),
                 });
                 continue;
             }
@@ -702,7 +718,13 @@ async fn accept_items(
                     continue;
                 }
                 match event_row(project, &e, &salt, ctx) {
-                    Some(row) => Work::Event(Box::new(row)),
+                    Some(row) => {
+                        // An identified event links its visitor to the user (identity merge).
+                        if let Some(link) = crate::people::implicit_identity(project, &row.visitor_id, &row.user_id, &row.timestamp) {
+                            let _ = state.work_tx.try_send(Work::Identity(link));
+                        }
+                        Work::Event(Box::new(row))
+                    }
                     None => {
                         // Bots are dropped silently; count them as accepted.
                         crate::ingest_controls::record(&project.id, "event", "filtered", "web_crawler", 1);
@@ -719,12 +741,7 @@ async fn accept_items(
                 }
             },
         };
-        if let Err(tokio::sync::mpsc::error::TrySendError::Full(work)) = state.work_tx.try_send(work) {
-            // Lost a race for the last slots: wait briefly rather than failing half a batch.
-            if tokio::time::timeout(std::time::Duration::from_secs(5), state.work_tx.send(work)).await.map(|r| r.is_err()).unwrap_or(true) {
-                return Err(IngestError(StatusCode::SERVICE_UNAVAILABLE, "ingest queue is full, retry with backoff".into()));
-            }
-        }
+        enqueue(state, work).await?;
         if is_error {
             // The processor releases this slot once the error event is stored.
             slots.transfer_one();
@@ -736,6 +753,16 @@ async fn accept_items(
         crate::ingest_controls::record(&project.id, types.get(r.index).map(String::as_str).unwrap_or("unknown"), "invalid", "", 1);
     }
     Ok((accepted, rejected))
+}
+
+async fn enqueue(state: &AppState, work: Work) -> Result<(), IngestError> {
+    if let Err(tokio::sync::mpsc::error::TrySendError::Full(work)) = state.work_tx.try_send(work) {
+        // Lost a race for the last slots: wait briefly rather than failing half a batch.
+        if tokio::time::timeout(std::time::Duration::from_secs(5), state.work_tx.send(work)).await.map(|r| r.is_err()).unwrap_or(true) {
+            return Err(IngestError(StatusCode::SERVICE_UNAVAILABLE, "ingest queue is full, retry with backoff".into()));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,6 +1056,7 @@ fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx)
         session_id: e.session_id.clone().unwrap_or_default(),
         props,
         flags: crate::models::flag_map(&e.flags),
+        groups: crate::people::group_map(&e.groups),
         retention_days: project.retention_days as u16,
     })
     .map(|mut r| {

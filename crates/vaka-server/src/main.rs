@@ -43,6 +43,7 @@ mod openapi;
 mod otel;
 mod otp;
 mod ownership;
+mod people;
 mod perf;
 mod perfissues;
 mod processor;

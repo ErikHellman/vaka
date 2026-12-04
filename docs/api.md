@@ -262,7 +262,10 @@ on mobile, new every day for anonymous web visitors), `user` (only events after 
 | `POST /projects/{p}/cohorts` | Create a cohort (see below) |
 | `GET /projects/{p}/cohorts/{name}` | Definition, size and the most recently active `sample_members` (`limit`) |
 | `DELETE /projects/{p}/cohorts/{name}` | Delete a cohort |
-| `GET /projects/{p}/users` | Identified users: event and error counts, first/last seen, last release, platform. `since`, `query` (id substring), `limit` |
+| `GET /projects/{p}/users` | Identified users: event and error counts, first/last seen, last release, platform, profile properties. `since`, `query` (id substring), `property=key:value` (repeatable), `limit` |
+| `GET /projects/{p}/users/{user_id}` | One user's profile properties, activity summary (including merged anonymous events), errors and groups. `since` (default 90d). See [people](people.md) |
+| `GET /projects/{p}/groups` | Group types in use; with `group_type`, groups of that type with activity and properties. `since`, `query`, `property=key:value` (repeatable), `limit` |
+| `GET /projects/{p}/groups/{type}/{id}` | One group (account): properties, activity, daily trend, top users. `since` (default 30d) |
 | `GET /projects/{p}/users/{user_id}/timeline` | Everything one identified user did, newest first: events, errors/crashes with issue short ids, sessions. `since` (default 7d), `limit` |
 
 | `GET /projects/{p}/goals` | Saved goals with `conversions`, `converters`, `conversion_rate` (converters / visitors) and `revenue` per currency in the window |
@@ -420,7 +423,7 @@ Files uploaded with error events, and native crash minidumps (sent to `POST /ing
 
 | Method & path | Description |
 | --- | --- |
-| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions, replays, feedback and event attachments for a user id (write scope). Returns counts. Cannot be undone |
+| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions, replays, feedback, event attachments, profile properties, identity links and merged anonymous events for a user id (write scope). Returns counts. Cannot be undone |
 
 ## Monitors
 

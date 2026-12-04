@@ -70,6 +70,9 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "list_event_names",
     "list_alert_deliveries",
     "list_identified_users",
+    "get_user",
+    "list_groups",
+    "get_group",
     "release_health",
     "compare_releases",
     "get_release_commits",
@@ -301,7 +304,12 @@ fn flag_in(a: &Value) -> Result<crate::flags::FlagIn, ToolError> {
 }
 
 fn engagement_args(a: &Value) -> Result<crate::cohorts::EngagementParams, ToolError> {
-    Ok(crate::cohorts::EngagementParams { base: analytics_args(a)?, event: s(a, "event"), identity: s(a, "identity"), period: s(a, "period") })
+    Ok(crate::cohorts::EngagementParams { base: analytics_args(a)?, event: s(a, "event"), identity: identity_arg(a), period: s(a, "period") })
+}
+
+/// `identity`, or its alias `count_by` (e.g. `group:company`).
+fn identity_arg(a: &Value) -> Option<String> {
+    s(a, "identity").or_else(|| s(a, "count_by"))
 }
 
 fn analytics_args(args: &Value) -> Result<AnalyticsParams, ToolError> {
@@ -448,7 +456,7 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
             crate::product::funnel(
                 state,
                 p,
-                crate::product::FunnelParams { base: analytics_args(&a)?, steps, window: s(&a, "window"), identity: s(&a, "identity"), breakdown: s(&a, "breakdown"), limit: i(&a, "limit") },
+                crate::product::FunnelParams { base: analytics_args(&a)?, steps, window: s(&a, "window"), identity: identity_arg(&a), breakdown: s(&a, "breakdown"), limit: i(&a, "limit") },
             )
             .await?
         }
@@ -462,7 +470,7 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
                     return_step: opt_step_arg(&a, "return")?,
                     period: s(&a, "period"),
                     periods: i(&a, "periods"),
-                    identity: s(&a, "identity"),
+                    identity: identity_arg(&a),
                 },
             )
             .await?
@@ -471,7 +479,7 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
             crate::product::paths(
                 state,
                 p,
-                crate::product::PathParams { base: analytics_args(&a)?, from: s(&a, "from"), direction: s(&a, "direction"), depth: i(&a, "depth"), identity: s(&a, "identity"), limit: i(&a, "limit") },
+                crate::product::PathParams { base: analytics_args(&a)?, from: s(&a, "from"), direction: s(&a, "direction"), depth: i(&a, "depth"), identity: identity_arg(&a), limit: i(&a, "limit") },
             )
             .await?
         }
@@ -522,7 +530,7 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
                 goal: s(&a, "goal"),
                 control: s(&a, "control"),
                 since: s(&a, "since"),
-                identity: s(&a, "identity"),
+                identity: identity_arg(&a),
             };
             crate::flags::experiment_results(state, p, r).await?
         }
@@ -537,8 +545,15 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "analytics_lifecycle" => crate::cohorts::lifecycle(state, p, engagement_args(&a)?).await?,
         "delete_goal" => crate::product::delete_goal(state, p, &req(&a, "project")?, &req(&a, "goal")?).await?,
         "list_identified_users" => {
-            crate::product::list_users(state, p, crate::product::UserListParams { project: req(&a, "project")?, since: s(&a, "since"), query: s(&a, "query"), limit: i(&a, "limit") }).await?
+            let properties = a.get("properties").and_then(|f| f.as_object()).map(|o| o.iter().map(|(k, v)| (k.clone(), crate::models::value_to_string(v))).collect()).unwrap_or_default();
+            crate::product::list_users(state, p, crate::product::UserListParams { project: req(&a, "project")?, since: s(&a, "since"), query: s(&a, "query"), properties, limit: i(&a, "limit") }).await?
         }
+        "get_user" => crate::people::get_user(state, p, &req(&a, "project")?, &req(&a, "user_id")?, s(&a, "since").as_deref()).await?,
+        "list_groups" => {
+            let g: crate::people::GroupListParams = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid arguments: {e}")))?;
+            crate::people::list_groups(state, p, g).await?
+        }
+        "get_group" => crate::people::get_group(state, p, &req(&a, "project")?, &req(&a, "group_type")?, &req(&a, "group_id")?, s(&a, "since").as_deref()).await?,
         "get_user_timeline" => crate::product::user_timeline(state, p, &req(&a, "project")?, &req(&a, "user_id")?, s(&a, "since").as_deref(), i(&a, "limit")).await?,
         "explain_spike" => query::explain_spike(state, p, &req(&a, "project")?, s(&a, "window").as_deref(), s(&a, "baseline").as_deref()).await?,
         "resolve_issue" => {
@@ -881,7 +896,7 @@ pub fn tools() -> Vec<Value> {
     let until = || prop("string", "End of the window (default now)");
     let filters = || {
         json!({"type": "object", "additionalProperties": {"type": "string"},
-               "description": format!("Filter by dimension, e.g. {{\"path\": \"/pricing\", \"country\": \"SE\"}}. Prefix a value with ~ for contains or ! for not-equal. {{\"cohort\": \"<name>\"}} keeps people in a saved cohort (\"!<name>\" excludes them). Dimensions: {}", query::DIMENSIONS.join(", "))})
+               "description": format!("Filter by dimension, e.g. {{\"path\": \"/pricing\", \"country\": \"SE\"}}. Prefix a value with ~ for contains or ! for not-equal. {{\"cohort\": \"<name>\"}} keeps people in a saved cohort (\"!<name>\" excludes them). group:<type> is the event's group id; user_prop:<name> and group_prop:<type>:<name> filter on profile properties. Dimensions: {}", query::DIMENSIONS.join(", "))})
     };
     let mut all = vec![
         tool("list_projects", "List projects", "List the projects this token can access, with platform, retention and ingest keys.", vec![], &[], true, false),
@@ -1225,7 +1240,7 @@ pub fn tools() -> Vec<Value> {
                 ("goal", prop("string", "Goal step (without a saved experiment)")),
                 ("control", prop("string", "Control variant")),
                 ("since", prop("string", "Window start (default: experiment start or 14d)")),
-                ("identity", prop("string", "auto (default), user or visitor")),
+                ("identity", prop("string", "auto (default), user or visitor, or group:<type> to count groups (accounts) instead of people")),
             ],
             &["project"],
             true,
@@ -1241,9 +1256,9 @@ pub fn tools() -> Vec<Value> {
                 ("description", prop("string", "What the cohort means")),
                 ("criteria", json!({"type": "array", "maxItems": 6, "description": "All must hold. Each: {event or step (step syntax: \"purchase|prop:plan:pro\"), filters?, min_count? (default 1), within? (look-back from now, e.g. 14d), negate? (true = did NOT do it)}",
                     "items": {"type": "object", "properties": {"event": {"type": "string"}, "step": {"type": "string"}, "filters": {"type": "object", "additionalProperties": {"type": "string"}}, "min_count": {"type": "integer"}, "within": {"type": "string"}, "negate": {"type": "boolean"}}}})),
-                ("properties", json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "Dimension filters at least one of the person's events must match, e.g. {\"country\": \"SE\", \"prop:plan\": \"pro\"}"})),
+                ("properties", json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "Dimension filters at least one of the person's events must match, e.g. {\"country\": \"SE\", \"prop:plan\": \"pro\", \"user_prop:plan\": \"pro\", \"group_prop:company:tier\": \"gold\"}"})),
                 ("within", prop("string", "Default look-back window and activity window (default 30d, max 365d)")),
-                ("identity", prop("string", "auto (default: user id when identified, else visitor id), user (identified only) or visitor")),
+                ("identity", prop("string", "auto (default: user id, with anonymous visitors merged into the user they later identified as), user (identified only) or visitor, or group:<type> to count groups (accounts) instead of people")),
             ],
             &["project", "name"],
             false,
@@ -1267,7 +1282,7 @@ pub fn tools() -> Vec<Value> {
             vec![
                 ("project", project()),
                 ("event", prop("string", "Only count this event (step syntax), default any event")),
-                ("identity", prop("string", "auto (default), user or visitor")),
+                ("identity", prop("string", "auto (default), user or visitor, or group:<type> to count groups (accounts) instead of people")),
                 ("since", prop("string", "Window start (default 30d)")),
                 ("until", until()),
                 ("filters", filters()),
@@ -1284,7 +1299,7 @@ pub fn tools() -> Vec<Value> {
                 ("project", project()),
                 ("period", prop("string", "day or week (default)")),
                 ("event", prop("string", "Only count this event (step syntax), default any event")),
-                ("identity", prop("string", "auto (default), user or visitor")),
+                ("identity", prop("string", "auto (default), user or visitor, or group:<type> to count groups (accounts) instead of people")),
                 ("since", prop("string", "Window start (default 8 weeks or 14 days)")),
                 ("until", until()),
                 ("filters", filters()),
@@ -1303,7 +1318,7 @@ pub fn tools() -> Vec<Value> {
                 ("steps", json!({"type": "array", "minItems": 2, "maxItems": 10, "description": "Ordered steps. Each is an event name (\"signup\"), a string \"pageview|path:/pricing\", or {\"event\": \"pageview\", \"filters\": {\"path\": \"/pricing\"}}. Event names come from list_event_names.", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"event": {"type": "string"}, "filters": {"type": "object", "additionalProperties": {"type": "string"}}}, "required": ["event"]}]}})),
                 ("window", prop("string", "Max time from first to last step: 30m, 1h, 1d (default), 7d")),
                 ("breakdown", prop("string", "Optional dimension to split by, e.g. country, utm_source, os, prop:plan, or cohort:<name> (in vs not in a saved cohort)")),
-                ("identity", prop("string", "visitor (default), user (identified only) or auto")),
+                ("identity", prop("string", "visitor (default), user (identified only) or auto, or group:<type> to count groups (accounts) instead of people")),
                 ("since", since()),
                 ("until", until()),
                 ("filters", filters()),
@@ -1323,7 +1338,7 @@ pub fn tools() -> Vec<Value> {
                 ("return", json!({"description": "Event that counts as coming back (default: any event). Same format as a funnel step.", "anyOf": [{"type": "string"}, {"type": "object"}]})),
                 ("period", prop("string", "day or week (default)")),
                 ("periods", prop("integer", "Periods to report after the cohort period (default 8 weeks or 14 days, max 30)")),
-                ("identity", prop("string", "auto (default: user id when identified, else visitor), user or visitor")),
+                ("identity", prop("string", "auto (default: user id, with anonymous visitors merged into the user they later identified as), user or visitor, or group:<type> to count groups (accounts) instead of people")),
                 ("since", prop("string", "Earliest cohort start (default 8 weeks or 14 days ago)")),
                 ("until", until()),
                 ("filters", filters()),
@@ -1341,7 +1356,7 @@ pub fn tools() -> Vec<Value> {
                 ("from", prop("string", "Starting label, e.g. \"pageview /pricing\" or \"signup\"; omit for paths from the first event of each visit")),
                 ("direction", prop("string", "after (default) or before")),
                 ("depth", prop("integer", "Steps to follow (default 3, max 6)")),
-                ("identity", prop("string", "visitor (default), user or auto")),
+                ("identity", prop("string", "visitor (default), user or auto, or group:<type> to count groups (accounts) instead of people")),
                 ("since", since()),
                 ("until", until()),
                 ("filters", filters()),
@@ -1354,9 +1369,49 @@ pub fn tools() -> Vec<Value> {
         tool(
             "list_identified_users",
             "List identified users",
-            "Users the app identified with identify(userId), with event and error counts, first and last seen, last release and platform.",
-            vec![("project", project()), ("since", since()), ("query", prop("string", "Substring of the user id")), ("limit", prop("integer", "Max users (default 50)"))],
+            "Users the app identified with identify(userId), with event and error counts, first and last seen, last release and platform, and their profile properties. Filter by profile properties, e.g. {\"plan\": \"pro\"}.",
+            vec![
+                ("project", project()),
+                ("since", since()),
+                ("query", prop("string", "Substring of the user id")),
+                ("properties", json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "User property filters, e.g. {\"plan\": \"pro\"}; prefix a value with ~ for contains or ! for not-equal"})),
+                ("limit", prop("integer", "Max users (default 50)")),
+            ],
             &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "get_user",
+            "Get user",
+            "One user's profile (properties set with setUserProperties / the `user` ingest item), activity summary (events including anonymous ones merged in after identify, sessions, first and last seen, last device, top events), errors and crashes, and the groups (accounts) they belong to.",
+            vec![("project", project()), ("user_id", prop("string", "The id the app passed to identify()")), ("since", prop("string", "Activity window start (default 90d)"))],
+            &["project", "user_id"],
+            true,
+            false,
+        ),
+        tool(
+            "list_groups",
+            "List groups",
+            "Groups (accounts such as companies or workspaces) the app attached to events with group(type, id). Without group_type: the group types in use. With group_type: groups with events, users, first and last seen and their properties, most recently active first.",
+            vec![
+                ("project", project()),
+                ("group_type", prop("string", "Group type, e.g. company; omit to list types")),
+                ("since", since()),
+                ("query", prop("string", "Substring of the group id")),
+                ("properties", json!({"type": "object", "additionalProperties": {"type": "string"}, "description": "Group property filters, e.g. {\"plan\": \"enterprise\"}; prefix a value with ~ for contains or ! for not-equal"})),
+                ("limit", prop("integer", "Max groups (default 50)")),
+            ],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "get_group",
+            "Get group",
+            "One group (account): its properties, activity (events, users, daily trend, top events) and most active users. Scope any analytics tool to it with filters {\"group:<type>\": \"<id>\"}.",
+            vec![("project", project()), ("group_type", prop("string", "Group type, e.g. company")), ("group_id", prop("string", "Group id")), ("since", prop("string", "Activity window start (default 30d)"))],
+            &["project", "group_type", "group_id"],
             true,
             false,
         ),

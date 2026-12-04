@@ -183,6 +183,8 @@ applies the source map uploaded for that file and `release`.
   in app storage; it is hashed server-side before storage).
 - `props`: flat string/number/bool values, at most 64 keys.
 - `user_id` only after the app calls `identify()` (opt-in).
+- `groups`: accounts the event belongs to, `{"company": "acme"}`. User and group profiles
+  (`user`, `group` and `identify` items) are described in [people](people.md).
 
 ## Feature flags
 

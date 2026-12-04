@@ -101,7 +101,9 @@ pub fn router() -> Router<AppState> {
             get(list_artifacts).post(upload_artifact).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
         )
         .route("/api/v1/projects/{p}/artifacts/{id}", delete(delete_artifact))
-        .route("/api/v1/projects/{p}/users/{user_id}", delete(erase_user))
+        .route("/api/v1/projects/{p}/users/{user_id}", get(get_user).delete(erase_user))
+        .route("/api/v1/projects/{p}/groups", get(list_groups))
+        .route("/api/v1/projects/{p}/groups/{group_type}/{group_id}", get(get_group))
         .route("/api/v1/projects/{p}/install/{platform}", get(install_instructions))
         .route("/api/v1/projects/{p}/feedback", get(list_feedback))
         .route("/api/v1/projects/{p}/feedback/summary", get(feedback_summary))
@@ -737,10 +739,8 @@ fn analytics_params(project: String, raw: Option<String>) -> (AnalyticsParams, B
             "until" => a.until = Some(v.to_string()),
             "type" => a.r#type = Some(v.to_string()),
             "filter" => {
-                // `prop:<name>:<value>` and `lookup:<table>.<column>:<value>` have a colon in the dimension.
-                let skip = ["prop:", "lookup:"].iter().find(|p| v.starts_with(**p)).map_or(0, |p| p.len());
-                if let Some(i) = v[skip..].find(':') {
-                    a.filters.insert(v[..skip + i].to_string(), v[skip + i + 1..].to_string());
+                if let Some((d, val)) = query::split_filter(&v) {
+                    a.filters.insert(d, val);
                 }
             }
             other => {
@@ -1086,8 +1086,39 @@ struct UsersQuery {
     limit: Option<i64>,
 }
 
-async fn list_identified_users(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<UsersQuery>) -> J {
-    Ok(Json(crate::product::list_users(&s, &p, crate::product::UserListParams { project, since: q.since, query: q.query, limit: q.limit }).await?))
+/// `property=key:value` query parameters (repeatable) as a filter map.
+fn property_filters(raw: Option<&str>) -> BTreeMap<String, String> {
+    url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+        .filter(|(k, _)| k == "property")
+        .filter_map(|(_, v)| v.split_once(':').map(|(k, v)| (k.to_string(), v.to_string())))
+        .collect()
+}
+
+async fn list_identified_users(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<UsersQuery>, RawQuery(raw): RawQuery) -> J {
+    let properties = property_filters(raw.as_deref());
+    Ok(Json(crate::product::list_users(&s, &p, crate::product::UserListParams { project, since: q.since, query: q.query, properties, limit: q.limit }).await?))
+}
+
+async fn get_user(State(s): State<AppState>, p: Principal, Path((project, user_id)): Path<(String, String)>, Query(q): Query<UsersQuery>) -> J {
+    Ok(Json(crate::people::get_user(&s, &p, &project, &user_id, q.since.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct GroupsQuery {
+    #[serde(alias = "type")]
+    group_type: Option<String>,
+    since: Option<String>,
+    query: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn list_groups(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<GroupsQuery>, RawQuery(raw): RawQuery) -> J {
+    let g = crate::people::GroupListParams { project, group_type: q.group_type, since: q.since, query: q.query, properties: property_filters(raw.as_deref()), limit: q.limit };
+    Ok(Json(crate::people::list_groups(&s, &p, g).await?))
+}
+
+async fn get_group(State(s): State<AppState>, p: Principal, Path((project, group_type, group_id)): Path<(String, String, String)>, Query(q): Query<UsersQuery>) -> J {
+    Ok(Json(crate::people::get_group(&s, &p, &project, &group_type, &group_id, q.since.as_deref()).await?))
 }
 
 async fn user_timeline(State(s): State<AppState>, p: Principal, Path((project, user_id)): Path<(String, String)>, Query(q): Query<UsersQuery>) -> J {
