@@ -12,6 +12,7 @@ mod cron;
 mod db;
 mod docs;
 mod attachments;
+mod minidumps;
 mod feedback;
 mod fixctx;
 mod geoip;
