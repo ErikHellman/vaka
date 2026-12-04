@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ingest/v1/batch", post(batch))
         .route("/ingest/v1/flags", post(flags))
+        .route("/ingest/v1/replay", post(replay).layer(axum::extract::DefaultBodyLimit::max(crate::replay::MAX_SEGMENT_BYTES)))
         .route("/ingest/v1/feedback", post(feedback).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/ingest/v1/profiles", post(profiles).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
         .route("/ingest/v1/profiles/pprof", post(profile_pprof).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
@@ -388,6 +389,32 @@ async fn feedback(
     Ok((StatusCode::ACCEPTED, Json(v)).into_response())
 }
 
+/// A session replay segment: rrweb events in a JSON envelope, gzipped or plain.
+async fn replay(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(q): Query<KeyQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, IngestError> {
+    use crate::replay::Reject;
+    let project = authenticate(&state, &headers, &q).await?;
+    let _slot = crate::readonly::Pending::try_acquire(1).ok_or_else(read_only_error)?;
+    let seg = crate::replay::parse_body(&body).map_err(|e| IngestError(StatusCode::BAD_REQUEST, e))?;
+    let ctx = build_ctx(&state, &headers, peer, sdk_from_headers(&headers));
+    match crate::replay::ingest(&state, &project, &ctx, seg).await {
+        Ok(v) => Ok((StatusCode::ACCEPTED, Json(v)).into_response()),
+        Err(Reject::Bad(m)) => Err(IngestError(StatusCode::BAD_REQUEST, m)),
+        // 403 tells the SDK to stop recording for this page.
+        Err(Reject::Disabled) => Err(IngestError(StatusCode::FORBIDDEN, "session replay is turned off for this project (enable it in the project settings)".into())),
+        Err(Reject::RateLimited(m)) => Err(IngestError(StatusCode::TOO_MANY_REQUESTS, m)),
+        Err(Reject::Unavailable(m)) => {
+            tracing::error!("replay ingest failed: {m}");
+            Err(IngestError(StatusCode::SERVICE_UNAVAILABLE, "temporarily unavailable, retry later".into()))
+        }
+    }
+}
+
 /// Event attachments: `multipart/form-data` with an `event_id` field (the error event's UUID)
 /// and one or more file parts (logs, config, small files).
 async fn attachments(
@@ -742,16 +769,16 @@ pub fn visitor_id(salt: &str, project_id: &str, ctx: &RequestCtx, anon_id: Optio
     sha256_hex(&input)[..16].to_string()
 }
 
-struct Ua {
-    browser: String,
-    browser_version: String,
-    os_name: String,
-    os_version: String,
-    device_type: String,
-    bot: bool,
+pub(crate) struct Ua {
+    pub(crate) browser: String,
+    pub(crate) browser_version: String,
+    pub(crate) os_name: String,
+    pub(crate) os_version: String,
+    pub(crate) device_type: String,
+    pub(crate) bot: bool,
 }
 
-fn parse_ua(ua: &str) -> Ua {
+pub(crate) fn parse_ua(ua: &str) -> Ua {
     let parser = woothee::parser::Parser::new();
     match parser.parse(ua) {
         Some(r) => Ua {
