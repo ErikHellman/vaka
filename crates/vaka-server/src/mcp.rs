@@ -69,6 +69,7 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "release_health",
     "compare_releases",
     "get_release_commits",
+    "frustration_signals",
     "list_attachments",
     "get_attachment",
 ];
@@ -399,6 +400,7 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         }
         "analytics_breakdown" => query::analytics_breakdown(state, p, analytics_args(&a)?, &req(&a, "dimension")?, i(&a, "limit")).await?,
         "top_pages" => query::analytics_breakdown(state, p, analytics_args(&a)?, "path", i(&a, "limit")).await?,
+        "frustration_signals" => crate::autocapture::frustration_signals(state, p, analytics_args(&a)?, s(&a, "signal").as_deref(), i(&a, "limit")).await?,
         "analytics_funnel" => {
             let steps = a
                 .get("steps")
@@ -967,7 +969,7 @@ pub fn tools() -> Vec<Value> {
                 ("dimension", prop("string", &format!("One of {}", query::DIMENSIONS.join(", ")))),
                 ("since", since()),
                 ("until", until()),
-                ("type", prop("string", "pageview, screen_view or custom")),
+                ("type", prop("string", "pageview, screen_view, custom or autocapture")),
                 ("filters", filters()),
                 ("limit", prop("integer", "Max rows (default 10)")),
             ],
@@ -1261,6 +1263,22 @@ pub fn tools() -> Vec<Value> {
             false,
         ),
         tool("top_pages", "Top pages", "Most visited pages (shortcut for analytics_breakdown with dimension=path).", vec![("project", project()), ("since", since()), ("limit", prop("integer", "Max rows (default 10)"))], &["project"], true, false),
+        tool(
+            "frustration_signals",
+            "Frustration signals",
+            "Where web users get stuck: rage clicks (3+ quick clicks on one spot) and dead clicks (a link or button that does nothing) by page and element selector, with visitors, a sample session and the issues whose errors happened in the same session right around the clicks. Needs the browser SDK's autocapture (on by default). Use for UX bugs, broken buttons and 'why do users drop off here'.",
+            vec![
+                ("project", project()),
+                ("since", since()),
+                ("until", until()),
+                ("signal", prop("string", "rage, dead or all (default all)")),
+                ("filters", filters()),
+                ("limit", prop("integer", "Max page/selector rows (default 20, max 200)")),
+            ],
+            &["project"],
+            true,
+            false,
+        ),
         tool(
             "resolve_issue",
             "Resolve issue",
