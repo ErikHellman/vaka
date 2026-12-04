@@ -5,6 +5,7 @@ mod annotations;
 mod anomalies;
 mod api;
 mod auth;
+mod autocapture;
 mod ch;
 mod cohort_sync;
 mod cohorts;

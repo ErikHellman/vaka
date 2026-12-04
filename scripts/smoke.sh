@@ -782,6 +782,29 @@ curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2"
 curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/users/l-5" >/dev/null || fail "gdpr cohort sync"
 [ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"])')" = "(0, 0)" ] || fail "cohort sync after erasure"
 
+# Web autocapture: rage and dead clicks are stored as type autocapture and grouped by page and
+# selector; an error in the same session right after the clicks is linked.
+AC=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-autocapture\",\"platform\":\"javascript\"}")
+AC_KEY=$(echo "$AC" | j 'd["ingest_key"]'); AC_SLUG=$(echo "$AC" | j 'd["slug"]')
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $AC_KEY" -H 'content-type: application/json' -d '{"items":[
+ {"type":"event","name":"$rage_click","url":"https://shop.example.com/cart","session_id":"ac1","props":{"selector":"button.apply","tag":"button","text":"Apply coupon","clicks":4}},
+ {"type":"event","name":"$dead_click","url":"https://shop.example.com/cart","session_id":"ac1","props":{"selector":"button.apply","tag":"button","text":"Apply coupon","timeout_ms":2500}},
+ {"type":"event","name":"$dead_click","url":"https://shop.example.com/","session_id":"ac2","props":{"selector":"div.hero > a.cta","tag":"a"}},
+ {"type":"event","name":"$outbound","url":"https://shop.example.com/","session_id":"ac2","props":{"selector":"a","href":"https://docs.other.org/guide","host":"docs.other.org"}},
+ {"type":"error","session_id":"ac1","exception":{"type":"TypeError","value":"coupon is null","stacktrace":[{"function":"applyCoupon","filename":"cart.js","lineno":7,"in_app":true}]}}
+]}' >/dev/null || fail "autocapture ingest"
+sleep 2
+FR=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/frustration?since=1h")
+[ "$(echo "$FR" | j '(d["totals"]["rage_clicks"], d["totals"]["dead_clicks"])')" = "(1, 2)" ] || fail "frustration totals: $FR"
+[ "$(echo "$FR" | j '[(r["path"], r["selector"], r["rage_clicks"], r["dead_clicks"]) for r in d["rows"]][0]')" = "('/cart', 'button.apply', 1, 1)" ] || fail "frustration rows: $FR"
+echo "$FR" | j 'd["rows"][0]["linked_issues"][0]["title"]' | grep -q 'coupon is null' || fail "frustration linked issue: $FR"
+[ "$(echo "$FR" | j 'd["rows"][1]["linked_issues"]')" = "[]" ] || fail "frustration unlinked row: $FR"
+AC_SUM=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/summary?since=1h")
+[ "$(echo "$AC_SUM" | j 'd["totals"]["custom_events"]')" = "0" ] || fail "autocapture counted as custom: $AC_SUM"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/breakdown?dimension=prop:host&filter=event:%24outbound&since=1h" | grep -q docs.other.org || fail "outbound breakdown"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"frustration_signals\",\"arguments\":{\"project\":\"$AC_SLUG\",\"since\":\"1h\",\"signal\":\"rage\"}}}" | j 'd["result"]["structuredContent"]["totals"]["dead_clicks"]' | grep -qx 0 || fail "mcp frustration_signals"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$AC_SLUG/analytics/frustration?signal=bogus")" = 400 ] || fail "frustration bad signal"
+
 
 # Session replay: refused until enabled; a gzipped segment (as sendBeacon sends it) and a plain
 # one; summary, action log, DOM snapshot, issue filter, raw events (write access) and erasure.

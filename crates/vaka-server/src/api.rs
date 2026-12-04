@@ -61,6 +61,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/performance/timeseries", get(perf_timeseries))
         .route("/api/v1/projects/{p}/sessions/timeseries", get(sessions_timeseries))
         .route("/api/v1/projects/{p}/analytics/breakdown", get(analytics_breakdown))
+        .route("/api/v1/projects/{p}/analytics/frustration", get(analytics_frustration))
         .route("/api/v1/projects/{p}/explain-spike", get(explain_spike))
         .route("/api/v1/projects/{p}/analytics/funnel", get(analytics_funnel))
         .route("/api/v1/projects/{p}/analytics/retention", get(analytics_retention))
@@ -760,6 +761,12 @@ async fn analytics_breakdown(State(s): State<AppState>, p: Principal, Path(proje
     let dim = extra.get("dimension").cloned().ok_or_else(|| ApiError::bad(format!("`dimension` is required; one of {}", query::DIMENSIONS.join(", "))))?;
     let limit = extra.get("limit").and_then(|l| l.parse().ok());
     Ok(Json(query::analytics_breakdown(&s, &p, a, &dim, limit).await?))
+}
+
+async fn analytics_frustration(State(s): State<AppState>, p: Principal, Path(project): Path<String>, RawQuery(raw): RawQuery) -> J {
+    let (a, extra) = analytics_params(project, raw);
+    let limit = extra.get("limit").and_then(|l| l.parse().ok());
+    Ok(Json(crate::autocapture::frustration_signals(&s, &p, a, extra.get("signal").map(|x| x.as_str()), limit).await?))
 }
 
 // ---------------------------------------------------------------------------
