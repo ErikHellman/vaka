@@ -63,3 +63,13 @@ curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GKEY" -H 'content-type
   -d '{"items":[{"type":"span","trace_id":"7a3f00000000000000000000000000d4","name":"chat claude-test-1","duration_ms":10,"attributes":{"gen_ai.request.model":"claude-test-1","gen_ai.input.messages":"mail me at bob@example.com"}}]}' >/dev/null || fail "content span"
 sleep 2
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/agents/runs/7a3f00000000000000000000000000d4" | j 'd["steps"][0]["content"]["gen_ai.input.messages"]')" = "mail me at [email]" ] || fail "captured content"
+# Alerts: ai_spend (tokens in 24 h) and tool_error_rate; rule tests evaluate the current numbers.
+SPEND=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$GSLUG\",\"trigger\":\"ai_spend\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/ai\",\"threshold\":1000,\"filters\":{\"unit\":\"tokens\"}}" | j 'd["id"]') || fail "ai_spend rule"
+TOOLR=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$GSLUG\",\"trigger\":\"tool_error_rate\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/ai\",\"threshold\":50,\"filters\":{\"min_calls\":1,\"tool\":\"fetch_*\"}}" | j 'd["id"]') || fail "tool_error_rate rule"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d '{"trigger":"tool_error_rate","channel":"webhook","target":"http://x","threshold":150}' | grep -q 'percent' || fail "tool_error_rate threshold validation"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d '{"trigger":"ai_spend","channel":"webhook","target":"http://x","filters":{"unit":"eur"}}' | grep -q 'usd or tokens' || fail "ai_spend unit validation"
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules/$SPEND/test" >/dev/null || fail "ai_spend test"
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules/$TOOLR/test" >/dev/null || fail "tool_error_rate test"
+for i in $(seq 1 10); do [ "$(grep -c '^/ai ' "$HOOKS")" -ge 2 ] && break; sleep 0.5; done
+grep '^/ai ai_spend ' "$HOOKS" | grep -q '"value":2855' || fail "ai_spend payload: $(grep '^/ai' "$HOOKS" | head -c 800)"
+grep '^/ai tool_error_rate ' "$HOOKS" | grep '"tool":"fetch_url"' | grep -q '"error_types":\["timeout"\]' || fail "tool_error_rate payload: $(grep '^/ai' "$HOOKS" | head -c 800)"

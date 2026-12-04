@@ -95,6 +95,22 @@ instrumentations that follow the MCP conventions) and `mcp_server_summary` shows
 tool / resource / prompt: calls, errors, error rate, p50/p95 latency, distinct sessions and the most
 common error types. `side=client` shows calls your agents make to MCP servers instead.
 
+## Alerts
+
+Two [alert](alerts.md) triggers watch agents:
+
+- `ai_spend`: model cost in the last 24 hours reaches `threshold` USD (or tokens, with
+  `filters.unit = "tokens"`). Once per project per day.
+- `tool_error_rate`: a tool fails in at least `threshold` percent of its calls in the last hour
+  (`filters.min_calls`, default 10; `filters.tool` glob). Once per tool per day. The payload has
+  `example_trace_id` for `get_agent_run`.
+
+```json
+{"project": "support-bot", "trigger": "tool_error_rate", "threshold": 25, "channel": "slack", "target": "https://hooks.slack.com/...", "filters": {"min_calls": 20}}
+```
+
+`test_alert_rule` sends the current numbers even below the threshold.
+
 ## Examples
 
 - "Which agent runs failed in the last hour, and why?" → `agent_runs` with `errors_only=true` →

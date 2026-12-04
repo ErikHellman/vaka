@@ -1019,6 +1019,151 @@ pub async fn mcp_server_summary(state: &AppState, p: &Principal, a: AiParams) ->
 }
 
 // ---------------------------------------------------------------------------
+// Alerts: ai_spend and tool_error_rate
+// ---------------------------------------------------------------------------
+
+pub const ALERT_TRIGGERS: &[&str] = &["ai_spend", "tool_error_rate"];
+
+pub fn is_alert_trigger(t: &str) -> bool {
+    ALERT_TRIGGERS.contains(&t)
+}
+
+fn fmt_usd(v: f64) -> String {
+    if v >= 100.0 {
+        format!("${v:.0}")
+    } else {
+        format!("${v:.2}")
+    }
+}
+
+/// One-line text of an AI alert payload, for Slack, email and SMS.
+pub fn alert_text(trigger: &str, payload: &Value) -> String {
+    let project = payload["project"]["name"].as_str().unwrap_or("");
+    let d = &payload["details"];
+    match trigger {
+        "ai_spend" if d["unit"] == "tokens" => format!(
+            "AI token use in {project}: {} tokens in the last 24 h (threshold {})",
+            int(&d["value"]),
+            int(&d["threshold"])
+        ),
+        "ai_spend" => format!("AI spend in {project}: {} in the last 24 h (threshold {})", fmt_usd(num(&d["value"])), fmt_usd(num(&d["threshold"]))),
+        _ => format!(
+            "Tool {} in {project}: {:.0}% of calls failed in the last hour ({} of {}, threshold {}%)",
+            d["tool"].as_str().unwrap_or(""),
+            num(&d["error_rate"]) * 100.0,
+            int(&d["errors"]),
+            int(&d["calls"]),
+            int(&d["threshold"])
+        ),
+    }
+}
+
+async fn already_sent(state: &AppState, rule_id: &str, key: &str) -> anyhow::Result<bool> {
+    Ok(sqlx::query("SELECT COUNT(*) AS n FROM alert_deliveries WHERE rule_id = $1 AND issue_id = $2").bind(rule_id).bind(key).fetch_one(&state.db).await?.i("n") > 0)
+}
+
+/// Evaluate `ai_spend` (rolling 24 h cost in USD, or tokens with `filters.unit = "tokens"`; once
+/// per project per UTC day) and `tool_error_rate` (per tool over the last hour, at least
+/// `filters.min_calls` calls, default 10; once per tool per UTC day) rules.
+pub async fn check_alerts(state: &AppState) -> anyhow::Result<()> {
+    let rules = sqlx::query(&format!(
+        "SELECT {} FROM alert_rules WHERE enabled = 1 AND trigger IN ('ai_spend', 'tool_error_rate')",
+        crate::alerts::RULE_COLS
+    ))
+    .fetch_all(&state.db)
+    .await?;
+    for row in rules {
+        let rule = crate::alerts::rule_from_row(&row);
+        let secret = crate::secretbox::open(&row.s("secret"))?;
+        eval_rule(state, &rule, &secret, false).await?;
+    }
+    Ok(())
+}
+
+/// Evaluate one AI rule and deliver what fires. `force` (rule tests) sends the current numbers
+/// even below the threshold or when already sent today, marked `"test": true`.
+pub async fn eval_rule(state: &AppState, rule: &crate::alerts::Rule, secret: &str, force: bool) -> anyhow::Result<Vec<String>> {
+    let mut out = Vec::new();
+    let day = iso_time(now_ms())[..10].to_string();
+    let sys = Principal::system();
+    let projects: Vec<String> = match rule.project_id.as_deref() {
+        Some(p) => vec![p.to_string()],
+        None => sqlx::query("SELECT id FROM projects").fetch_all(&state.db).await?.iter().map(|r| r.s("id")).collect(),
+    };
+    let env = rule.filters["environment"].as_str().map(str::to_string);
+    for pid in projects {
+        let Some(project) = crate::projects::find(state, &pid).await? else { continue };
+        let base = AiParams { project: project.id.clone(), environment: env.clone(), ..Default::default() };
+        let pinfo = json!({"id": project.id, "slug": project.slug, "name": project.name});
+        let public = &state.config.public_url;
+        if rule.trigger == "ai_spend" {
+            let key = format!("ai_spend:{}:{day}", project.id);
+            if !force && already_sent(state, &rule.id, &key).await? {
+                continue;
+            }
+            let usage = llm_usage(state, &sys, AiParams { since: Some("24h".into()), limit: Some(3), sort: Some("cost".into()), ..base }).await.map_err(|e| anyhow::anyhow!(e.1))?;
+            let tokens = rule.filters["unit"] == "tokens";
+            let t = &usage["totals"];
+            let value = if tokens { num(&t["input_tokens"]) + num(&t["output_tokens"]) } else { num(&t["cost_usd"]) };
+            let threshold = rule.threshold.max(1) as f64;
+            let fires = value >= threshold && (tokens || !t["cost_usd"].is_null());
+            if !fires && !(force && num(&t["calls"]) > 0.0) {
+                continue;
+            }
+            let mut payload = json!({
+                "trigger": "ai_spend", "project": pinfo,
+                "details": {"unit": if tokens { "tokens" } else { "usd" }, "window": "24h", "value": round(value, 4), "threshold": threshold, "totals": t, "top_models": usage["groups"]},
+                "url": format!("{public}/ui/projects/{}", project.slug),
+                "api_url": format!("{public}/api/v1/projects/{}/agents/usage?since=24h&group_by=model", project.slug),
+                "sent_at": iso_time(now_ms()),
+            });
+            if !fires {
+                payload["test"] = json!(true);
+            }
+            let key = if force { format!("test:{key}") } else { key };
+            out.push(crate::alerts::deliver_new(state, rule, secret, "ai_spend", &key, payload).await?);
+        } else {
+            let min_calls = rule.filters["min_calls"].as_i64().unwrap_or(10).max(1);
+            let tools = tool_failures(state, &sys, AiParams { since: Some("1h".into()), min_count: Some(min_calls), sort: Some("error_rate".into()), limit: Some(50), ..base }).await.map_err(|e| anyhow::anyhow!(e.1))?;
+            let threshold = if rule.threshold > 0 { rule.threshold } else { 20 };
+            for t in tools["tools"].as_array().into_iter().flatten() {
+                let tool = t["tool"].as_str().unwrap_or("");
+                if let Some(g) = rule.filters["tool"].as_str().filter(|g| !g.is_empty()) {
+                    if !crate::ownership::glob(g, tool) {
+                        continue;
+                    }
+                }
+                let fires = num(&t["error_rate"]) * 100.0 >= threshold as f64;
+                if !fires && !force {
+                    continue;
+                }
+                let key = format!("tool_error_rate:{}:{}:{tool}:{day}", project.id, t["service"].as_str().unwrap_or(""));
+                if !force && already_sent(state, &rule.id, &key).await? {
+                    continue;
+                }
+                let mut payload = json!({
+                    "trigger": "tool_error_rate", "project": pinfo,
+                    "details": {"tool": tool, "service": t["service"], "window": "1h", "calls": t["calls"], "errors": t["errors"], "error_rate": t["error_rate"],
+                        "threshold": threshold, "error_types": t["error_types"], "p95_ms": t["p95_ms"], "example_trace_id": t["example_trace_id"]},
+                    "url": format!("{public}/ui/projects/{}", project.slug),
+                    "api_url": format!("{public}/api/v1/projects/{}/agents/tools?since=1h", project.slug),
+                    "sent_at": iso_time(now_ms()),
+                });
+                if !fires {
+                    payload["test"] = json!(true);
+                }
+                let key = if force { format!("test:{key}") } else { key };
+                out.push(crate::alerts::deliver_new(state, rule, secret, "tool_error_rate", &key, payload).await?);
+                if force {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 // REST
 // ---------------------------------------------------------------------------
 
