@@ -46,6 +46,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/issues/{id}/fingerprints", get(issue_fingerprints))
         .route("/api/v1/issues/{id}/unmerge", post(unmerge_issue))
         .route("/api/v1/issues/{id}/fix-context", get(fix_context))
+        .merge(crate::spaninsights::router())
+        .merge(crate::perfissues::router())
         .route("/api/v1/issues/{id}/precursors", get(issue_precursors))
         .route("/api/v1/projects/{p}/sessions/{session_id}/timeline", get(session_timeline))
         .route("/api/v1/projects/{p}/performance/summary", get(perf_summary))
@@ -637,6 +639,7 @@ struct IssueQuery {
     since: Option<String>,
     sort: Option<String>,
     limit: Option<i64>,
+    kind: Option<String>,
 }
 
 async fn list_issues(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<IssueQuery>) -> J {
@@ -644,7 +647,7 @@ async fn list_issues(State(s): State<AppState>, p: Principal, Path(project): Pat
         query::list_issues(
             &s,
             &p,
-            IssueListParams { project, status: q.status, query: q.query, release: q.release, environment: q.environment, since: q.since, sort: q.sort, limit: q.limit },
+            IssueListParams { project, status: q.status, query: q.query, release: q.release, environment: q.environment, since: q.since, sort: q.sort, limit: q.limit, kind: q.kind },
         )
         .await?,
     ))
