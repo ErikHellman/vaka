@@ -749,6 +749,20 @@ AGD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$ATT_SLUG/users/u-att"
 [ "$(echo "$AGD" | j 'd["attachments"]')" = "2" ] || fail "gdpr attachments: $AGD"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/attachments/$AID")" = 404 ] || fail "attachment survived erasure"
 
+# Minidumps: a synthetic Windows x86-64 crash (scripts/fixtures/crashy.dmp) walked with its Breakpad .sym.
+FIX="$(cd "$(dirname "$0")" && pwd)/fixtures"
+curl -sf -H "authorization: Bearer $TOKEN" -X POST "$VAKA/api/v1/projects/$ATT_SLUG/artifacts" -F kind=native -F "file=@$FIX/crashy.sym" >/dev/null || fail "breakpad sym upload"
+MDID=$(curl -sf -X POST "$VAKA/ingest/v1/minidump?key=$ATT_KEY" -F prod=Crashy -F ver=2.0.0 -F channel=beta -F "upload_file_minidump=@$FIX/crashy.dmp" -F "log=@$ALOG;filename=crash.log") || fail "minidump upload"
+python3 -c "import uuid,sys; uuid.UUID(sys.argv[1])" "$MDID" || fail "minidump response: $MDID"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/minidump?key=$ATT_KEY" -F "upload_file_minidump=@$ALOG")" = 400 ] || fail "non-minidump accepted"
+MEV=""
+for _ in $(seq 1 30); do MEV=$(curl -s "${A[@]}" "$VAKA/api/v1/projects/$ATT_SLUG/events/$MDID"); echo "$MEV" | grep -q '"exceptions"' && break; sleep 1; done
+echo "$MEV" | j 'd["exceptions"][0]["type"]' | grep -q EXCEPTION_ACCESS_VIOLATION || fail "minidump event: $MEV"
+[ "$(echo "$MEV" | j 'd["exceptions"][0]["stacktrace"][0]["function"]')" = "write_config" ] || fail "minidump symbols: $MEV"
+[ "$(echo "$MEV" | j 'd["exceptions"][0]["stacktrace"][1]["function"]')" = "main" ] || fail "minidump cfi walk: $MEV"
+[ "$(echo "$MEV" | j 'd["release"]')" = "Crashy@2.0.0" ] || fail "minidump release: $MEV"
+[ "$(echo "$MEV" | j 'sorted(a["kind"] for a in d["attachments"])')" = "['attachment', 'minidump']" ] || fail "minidump attachments: $MEV"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"
