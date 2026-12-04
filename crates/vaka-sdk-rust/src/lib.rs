@@ -13,6 +13,7 @@
 //!     vaka_sdk::capture_error(&e);
 //! }
 //! vaka_sdk::track("job_finished", &[("kind", "import")]);
+//! vaka_sdk::metrics::count("jobs.imported", 1.0, &[("kind", "import")]);
 //! // Dropping the guard ends the session and flushes queued data.
 //! ```
 //!
@@ -27,6 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod feedback;
+pub mod metrics;
 mod stack;
 #[cfg(feature = "tracing")]
 pub mod tracing_layer;
@@ -58,8 +60,18 @@ pub struct Config {
     pub in_app_include: Vec<String>,
     /// How often queued items are sent (default 5 s).
     pub flush_interval: Duration,
+    /// How often aggregated [custom metrics](metrics) are sent (default 10 s).
+    pub metrics_flush_interval: Duration,
     /// Print SDK diagnostics to stderr.
     pub debug: bool,
+    /// Platform sent with every item, e.g. "ios", "android", "macos", "windows" or "linux"
+    /// for an app, so release health and analytics can be split by it. Default "rust".
+    pub platform: Option<String>,
+    /// Operating system version, e.g. "18.2" or "15", sent with errors, events and feedback.
+    pub os_version: Option<String>,
+    /// Device model, e.g. "iPhone17,1" or "Pixel 10 Pro", sent with errors, events and
+    /// feedback.
+    pub device_model: Option<String>,
 }
 
 impl Default for Config {
@@ -73,7 +85,11 @@ impl Default for Config {
             sessions: true,
             in_app_include: Vec::new(),
             flush_interval: Duration::from_secs(5),
+            metrics_flush_interval: Duration::from_secs(10),
             debug: false,
+            platform: None,
+            os_version: None,
+            device_model: None,
         }
     }
 }
@@ -110,6 +126,7 @@ struct Client {
     worker: Mutex<Option<JoinHandle<()>>>,
     scope: Mutex<Scope>,
     session: Mutex<Option<Session>>,
+    metrics: Mutex<metrics::Aggregator>,
     agent: ureq::Agent,
 }
 
@@ -176,6 +193,7 @@ pub fn init(config: Config) -> Guard {
         worker: Mutex::new(worker),
         scope: Mutex::new(Scope::default()),
         session: Mutex::new(None),
+        metrics: Mutex::new(metrics::Aggregator::default()),
         agent,
     };
     if CLIENT.set(client).is_err() {
@@ -207,8 +225,18 @@ fn worker_loop(config: Config, agent: ureq::Agent, rx: Receiver<Msg>) {
     let mut queue: Vec<Value> = Vec::new();
     let mut last = Instant::now();
     let mut backoff = Duration::ZERO;
+    let mut last_metrics = Instant::now();
     loop {
-        let wait = config.flush_interval.saturating_sub(last.elapsed()).max(Duration::from_millis(10));
+        if last_metrics.elapsed() >= config.metrics_flush_interval {
+            // Drained items come back through the channel, so they are batched like any other item.
+            flush_metrics();
+            last_metrics = Instant::now();
+        }
+        let wait = config
+            .flush_interval
+            .saturating_sub(last.elapsed())
+            .min(config.metrics_flush_interval.saturating_sub(last_metrics.elapsed()))
+            .max(Duration::from_millis(10));
         match rx.recv_timeout(wait) {
             Ok(Msg::Item(v)) => {
                 let urgent = v["type"] == "error";
@@ -282,6 +310,7 @@ fn flush_queue(config: &Config, agent: &ureq::Agent, queue: &mut Vec<Value>, bac
 /// Send everything queued and wait (up to `timeout`) for it to finish.
 pub fn flush(timeout: Duration) -> bool {
     let Some(c) = client() else { return false };
+    flush_metrics();
     let (done_tx, done_rx) = mpsc::channel();
     if let Ok(tx) = c.tx.lock() {
         if tx.send(Msg::Flush(done_tx)).is_err() {
@@ -293,6 +322,7 @@ pub fn flush(timeout: Duration) -> bool {
 
 fn shutdown(timeout: Duration) {
     let Some(c) = client() else { return };
+    flush_metrics();
     end_session("exited");
     if let Ok(tx) = c.tx.lock() {
         let _ = tx.send(Msg::Shutdown);
@@ -323,6 +353,53 @@ fn common(c: &Client) -> Map<String, Value> {
     m
 }
 
+fn platform(c: &Client) -> &str {
+    c.config.platform.as_deref().filter(|p| !p.is_empty()).unwrap_or("rust")
+}
+
+/// The `device` object for errors, events and feedback.
+fn device(c: &Client) -> Value {
+    let mut d = Map::new();
+    d.insert("os_name".into(), json!(std::env::consts::OS));
+    let fields = [("os_version", &c.config.os_version), ("model", &c.config.device_model)];
+    for (k, v) in fields {
+        if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
+            d.insert(k.into(), json!(v));
+        }
+    }
+    Value::Object(d)
+}
+
+pub(crate) fn record_metric(kind: metrics::Kind, name: &str, value: metrics::Sample<'_>, unit: Option<&str>, tags: &[(&str, &str)]) {
+    let Some(c) = client() else { return };
+    let Ok(mut agg) = c.metrics.lock() else { return };
+    if let Some(msg) = agg.add(kind, name, value, unit, tags) {
+        if c.config.debug {
+            eprintln!("[vaka] {msg}");
+        }
+    }
+}
+
+/// Move buffered metrics into the send queue (with release and environment, timestamp = now).
+fn flush_metrics() {
+    let Some(c) = client() else { return };
+    let items = {
+        let Ok(mut agg) = c.metrics.lock() else { return };
+        if agg.is_empty() {
+            return;
+        }
+        let mut common = Map::new();
+        if let Some(r) = &c.config.release {
+            common.insert("release".into(), json!(r));
+        }
+        common.insert("environment".into(), json!(c.config.environment));
+        agg.drain(&common, now_ms())
+    };
+    for item in items {
+        send(item);
+    }
+}
+
 fn session_id() -> Option<String> {
     client()?.session.lock().ok()?.as_ref().map(|s| s.id.clone())
 }
@@ -346,7 +423,7 @@ fn session_item(c: &Client, s: &Session, status: &str) -> Value {
     m.insert("timestamp".into(), json!(now_ms()));
     m.insert("duration_ms".into(), json!(s.started.elapsed().as_millis() as u64));
     m.insert("errors".into(), json!(s.errors));
-    m.insert("platform".into(), json!("rust"));
+    m.insert("platform".into(), json!(platform(c)));
     m.insert("anon_id".into(), json!(s.distinct_id));
     Value::Object(m)
 }
@@ -397,7 +474,8 @@ pub fn track(name: &str, props: &[(&str, &str)]) {
     let mut m = common(c);
     m.insert("type".into(), json!("event"));
     m.insert("name".into(), json!(name));
-    m.insert("platform".into(), json!("rust"));
+    m.insert("platform".into(), json!(platform(c)));
+    m.insert("device".into(), device(c));
     if let Some(sid) = session_id() {
         m.insert("session_id".into(), json!(sid));
         if let Ok(s) = c.session.lock() {
@@ -420,7 +498,7 @@ fn error_item(c: &Client, level: Level, handled: bool, exceptions: Vec<Value>, m
     m.insert("type".into(), json!("error"));
     m.insert("event_id".into(), json!(event_id));
     m.insert("timestamp".into(), json!(now_ms()));
-    m.insert("platform".into(), json!("rust"));
+    m.insert("platform".into(), json!(platform(c)));
     m.insert("level".into(), json!(level.as_str()));
     m.insert("handled".into(), json!(handled));
     m.insert("fatal".into(), json!(level == Level::Fatal));
@@ -434,7 +512,7 @@ fn error_item(c: &Client, level: Level, handled: bool, exceptions: Vec<Value>, m
     }
     m.insert("debug_images".into(), json!(debug_images()));
     m.insert("contexts".into(), json!({"os": {"name": std::env::consts::OS, "arch": std::env::consts::ARCH}}));
-    m.insert("device".into(), json!({"os_name": std::env::consts::OS}));
+    m.insert("device".into(), device(c));
     if let Some(sid) = session_id() {
         m.insert("session_id".into(), json!(sid));
     }
@@ -598,7 +676,7 @@ impl Span {
         let Some(c) = client() else { return };
         let mut m = common(c);
         m.insert("type".into(), json!("span"));
-        m.insert("platform".into(), json!("rust"));
+        m.insert("platform".into(), json!(platform(c)));
         m.insert("trace_id".into(), json!(self.trace_id));
         m.insert("span_id".into(), json!(self.span_id));
         if let Some(p) = &self.parent_span_id {

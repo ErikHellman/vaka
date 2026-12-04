@@ -55,7 +55,15 @@ Read (everything a read token can call):
 | `get_trace` | One trace as a span tree with self time, errors and logs |
 | `search_logs` | Search OpenTelemetry logs by text, severity, trace, service and release |
 | `span_breakdown` | Where a transaction's time goes, by child span |
+| `db_queries` | Database queries by normalized statement: count, calls per trace, p95, total time |
+| `http_dependencies` | Outbound HTTP calls by host or route: volume, p95, failures |
+| `cache_stats` | Cache hit rate, read latency and item size by key pattern |
+| `queue_stats` | Queue throughput, processing time, failures and wait time by destination |
+| `detect_performance_issues` | Run the performance issue detectors now (dry run by default) |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
+| `list_profiles` | Recent CPU profiles and profiled time per transaction ([profiling.md](profiling.md)) |
+| `profile_hotspots` | Where CPU time goes: hot functions by self, in-app and total time for a transaction or release |
+| `compare_profile_hotspots` | Functions whose share of CPU time grew or shrank between two releases |
 | `agent_runs` | AI agent runs (one per trace with model calls): duration, agents, models, tool calls and errors, tokens, cost ([ai-agents.md](ai-agents.md)) |
 | `get_agent_run` | One agent run as a readable transcript of agent, model, tool and MCP steps |
 | `tool_failures` | Agent tool calls by tool: calls, errors, error rate, p50/p95, error types, example trace |
@@ -73,6 +81,8 @@ Read (everything a read token can call):
 | `analytics_timeseries` | Metrics per minute, hour, day, week, month or custom interval, optionally per dimension value |
 | `errors_timeseries` | Errors over time, optionally per issue, release, level, ... |
 | `sessions_timeseries` | Sessions and crash-free rates over time, optionally per release |
+| `list_metrics` | Custom metrics the app sends: name, kind, unit, tag keys and values, series, volume |
+| `query_metric` | One custom metric over time (sum, rate, avg, last, p50..p99, uniq, ...), split by a tag, with linked traces and issues |
 | `analytics_breakdown` | Top values of a dimension (pages, referrers, countries, browsers, events, `prop:<name>`) |
 | `top_pages` | Most visited pages |
 | `frustration_signals` | Rage and dead clicks by page and element selector (browser SDK autocapture), with issues whose errors followed the clicks in the same session |
@@ -96,6 +106,10 @@ Read (everything a read token can call):
 | `list_cohorts` / `get_cohort` | Saved cohorts with sizes; one cohort's definition and sample members |
 | `analytics_stickiness` | DAU/WAU/MAU, DAU/MAU and days active per week |
 | `analytics_lifecycle` | New, returning, resurrecting and dormant people per day or week |
+| `list_annotations` | Notes pinned to times (deploys, campaigns, outages) and release first-seen times; timeseries and anomaly tools include them in their window |
+| `list_lookup_tables` / `get_lookup_table` | CSV lookup tables and the `lookup:<table>.<column>` dimensions they add to breakdowns, group_by, funnels and filters |
+| `get_tracking_plan` | Planned events with description, owner, status, expected properties and 7-day volume |
+| `tracking_plan_violations` | Unexpected events, missing expected events, deprecated events still sent, unexpected or missing properties and type mismatches ([governance](governance.md)) |
 | `get_user_timeline` | One user's events, crashes and sessions, newest first |
 | `get_release_commits` | Commits recorded for a release, with changed files |
 | `get_ownership_rules` | The project's code ownership rules, parsed |
@@ -123,6 +137,9 @@ Write:
 | `create_flag` / `update_flag` / `delete_flag` | Create, roll out, kill or retarget a feature flag |
 | `create_experiment` | Save a flag + goal experiment |
 | `create_cohort` / `delete_cohort` | Save or remove a behavioral cohort (usable as `{"cohort": name}` in any analytics filter) |
+| `create_annotation` / `delete_annotation` | Pin a note to a time or span, with tags |
+| `set_lookup_table` / `delete_lookup_table` | Upload, replace or delete a CSV lookup table keyed by a dimension ([governance](governance.md)) |
+| `set_tracking_plan` | Upsert, remove or replace planned events and their properties |
 | `resolve_issue` | Resolve, optionally `resolved_in_release`; a new event reopens it as a regression |
 | `ignore_issue` | Ignore forever or for a duration (`ignore_for`: `24h`, `7d`) |
 | `reopen_issue` | Set back to open |
@@ -146,6 +163,9 @@ Write:
 | `list_alert_deliveries` | Delivery log with status, attempts and optional payloads |
 | `redeliver_alert` | Send a stored delivery again |
 | `update_feedback` | Set a feedback item's status, assignee, sentiment, topics or linked issue |
+| `export_data` / `get_export` / `list_exports` | Export raw events, errors, sessions or spans as NDJSON or Parquet with a download link ([export](export.md)) |
+| `create_export_schedule` / `list_export_schedules` / `run_export_schedule` / `delete_export_schedule` | Hourly or daily raw exports to S3-compatible storage |
+| `create_cohort_sync` / `list_cohort_syncs` / `run_cohort_sync` / `delete_cohort_sync` | Send cohort joins and leaves to a webhook hourly or daily |
 | `delete_user_data` | Delete all data for a user id in a project, including feedback, replays and attachments (cannot be undone) |
 
 Read-only monitoring tools: `list_monitors` (state and uptime), `get_monitor` (recent checks and

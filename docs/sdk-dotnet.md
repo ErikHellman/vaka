@@ -85,6 +85,7 @@ can use `builder.AddVaka()` from `Vaka.AspNetCore` instead.
 | `InAppExclude` | `System.`, `Microsoft.`, common libraries | Never your code |
 | `MaxBreadcrumbs` | 100 | |
 | `FlushInterval` | 5 s | Batch interval (errors are sent at once) |
+| `MetricsFlushInterval` | 10 s | How often aggregated custom metrics are sent |
 | `ShutdownTimeout` | 2 s | Wait for queued data on exit and crashes |
 | `BeforeSend` | none | Change or drop (`null`) any item before it is queued |
 | `Debug` | `$VAKA_DEBUG` set | Log SDK activity to stderr |
@@ -136,6 +137,27 @@ Properties: `Email`, `Name`, `EventId`, `Issue`, `UserId`, `SessionId`, `Url`, `
 `VakaFeedbackException` with `StatusCode` (429: rate limited).
 
 Link it to a crash with the event id from a capture call, or to an issue by its short id (`API-12`). Pass the end user's IP address: feedback is rate limited per address (10 an hour by default), so without it all feedback from your server shares one limit. Vaka believes the address only from backends on a private network or listed in `VAKA_TRUSTED_PROXIES`. Rejected feedback raises an error with the HTTP status; 429 means a limit was hit. See [user feedback](feedback.md).
+
+## Custom metrics
+
+Counters, gauges, distributions and sets are aggregated in memory per name, unit and tags, and sent
+as `metric` items every `MetricsFlushInterval` (10 s), on `Flush()` and when the SDK shuts down.
+Inside an `Activity` the metric carries its trace id.
+
+```csharp
+var eu = new Dictionary<string, object?> { ["region"] = "eu" };
+VakaSdk.Metrics.Count("checkout.completed", 1, eu);              // counters add up
+VakaSdk.Metrics.Gauge("queue.depth", queue.Count);               // last, min, max, sum, count
+VakaSdk.Metrics.Distribution("payload.size", bytes, unit: "byte"); // percentiles server-side
+VakaSdk.Metrics.Set("active.accounts", accountId);               // unique count
+
+var rows = await VakaSdk.Metrics.TimingAsync("db.import", () => ImportAsync()); // milliseconds
+using (VakaSdk.Metrics.StartTimer("job.run", eu)) { RunJob(); }
+```
+
+Names are 1-200 characters of letters, digits and `_ . - / :`; invalid names are dropped. Keep
+tags (at most 20) low-cardinality: no user ids or raw URLs. Up to 2000 series are buffered between
+sends. See [metrics.md](metrics.md) for querying, alerts and the wire format.
 
 ## Feature flags
 

@@ -138,7 +138,8 @@ pub fn capture_feedback(feedback: Feedback) -> Result<FeedbackResult, FeedbackEr
     let mut item = json!({
         "id": id,
         "timestamp": now_ms(),
-        "platform": "rust",
+        "platform": crate::platform(c),
+        "device": crate::device(c),
         "source": "api",
         "message": message,
         "environment": c.config.environment,

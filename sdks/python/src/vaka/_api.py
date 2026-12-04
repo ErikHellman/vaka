@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import sys
 import threading
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, TypeVar
@@ -40,6 +41,11 @@ def init(key: Optional[str] = None, endpoint: Optional[str] = None, **options: A
     client.install_hooks()
     if opts.sessions:
         client.start_session()
+    if opts.profiles_sample_rate > 0 and random.random() < opts.profiles_sample_rate:
+        from ._profiler import Profiler
+
+        client.profiler = Profiler(client, opts.profile_interval, opts.profile_chunk)
+        client.profiler.start()
     if opts.flags:
         threading.Thread(target=_load_flags_quietly, name="vaka-flags", daemon=True).start()
     client.log(f"initialized (release={opts.release}, environment={opts.environment})")

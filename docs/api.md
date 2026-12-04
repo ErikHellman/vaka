@@ -106,6 +106,14 @@ See [performance.md](performance.md) for spans and the query parameters.
 | `GET /projects/{p}/performance/web-vitals` | Web Vitals p75, rating and good/poor shares (`transaction` = page, `by_page`) |
 | `GET /projects/{p}/performance/traces` | Slowest traces (`min_ms`, `op`, `transaction`) |
 | `GET /projects/{p}/performance/breakdown` | Child spans of `transaction` by op and name, with share of time |
+| `GET /projects/{p}/performance/db-queries` | Database queries by normalized statement (`query`, `system`, `transaction`; `sort`: total\|count\|p95\|avg\|per_trace\|errors) |
+| `GET /projects/{p}/performance/http-dependencies` | Outbound HTTP by host or route (`group_by`: host\|route, `host`; `sort`: total\|count\|p95\|errors) |
+| `GET /projects/{p}/performance/caches` | Cache reads, writes, hit rate, read latency and item size by key pattern (`sort`: count\|hit_rate\|misses\|p95) |
+| `POST /projects/{p}/performance/issues/detect` | Run the performance issue detectors now: `{since?, until?, dry_run?}` (default dry run; `false` creates issues, write token) |
+| `GET /projects/{p}/performance/queues` | Queue published/processed, failures, processing p95 and wait time by destination (`destination`; `sort`: count\|failures\|wait\|p95) |
+| `GET /projects/{p}/profiles` | Recent profiles and profiled time per transaction ([profiling.md](profiling.md)) |
+| `GET /projects/{p}/profiles/hotspots` | Hot functions (`functions` by self time, `in_app`, total time): `transaction`, `release`, `environment`, `service`, `thread`, `since`, `limit` |
+| `GET /projects/{p}/profiles/compare` | `base`, `target`, `threshold` (default 0.02), `transaction`: functions whose share of CPU time changed |
 | `GET /projects/{p}/performance/compare` | `base`, `target`, `min_count`, `threshold`: regressions, improvements and Web Vitals changes |
 | `GET /projects/{p}/traces/{trace_id}` | Span tree with `offset_ms`, `duration_ms`, `self_time_ms`, and errors in the trace |
 
@@ -218,6 +226,8 @@ time) and takes the same options:
 | `GET /projects/{p}/performance/timeseries` | Root spans (transactions): `count`, `per_minute`, `p50_ms`..`p99_ms`, `avg_ms`, `errors`, `error_rate`. With `op`, every span with that op counts (`op=db*` for database latency). Filters: `transaction`, `release`, `environment`. `group_by`: `transaction`, `op`, `release`, `environment`, `service`, `http_status` |
 | `GET /projects/{p}/sessions/timeseries` | By session start: `sessions`, `crashed`, `errored`, `users`, `crashed_users`, `crash_free_sessions`, `crash_free_users`. Filters: `release`, `environment`. `group_by`: `release`, `environment`, `platform` (default `limit` 5). Default window 7d |
 
+| `GET /projects/{p}/metrics/query` | A [custom metric](metrics.md): `value` (the `aggregate`) and `count` per bucket plus `total`. Filters: `tags=k:v,k2:v2`, `release`, `environment`. `group_by`: a tag key, `release`, `environment`. `include_traces=true` adds linked traces and issues. Catalog: `GET /projects/{p}/metrics`. Default window 24h |
+
 ```sh
 # Errors per 5 minutes for the last 6 hours, one series per top issue
 curl -H "Authorization: Bearer $VAKA_TOKEN" \
@@ -322,6 +332,46 @@ collapse consecutive repeats; `(end)` marks where the visit ended.
 
 Anonymous web visitors get a new visitor id every day, so web retention beyond the first day only
 says something about identified users (`identity=user`).
+
+## Annotations, tracking plan and lookup tables
+
+See [governance](governance.md).
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/annotations` | Manual and release annotations in a window: `since` (default 30d), `until`, `tag`, `releases`, `limit` |
+| `POST /projects/{p}/annotations` | `{text, time?, end?, tags?}` (write scope) |
+| `DELETE /projects/{p}/annotations/{id}` | Delete a manual annotation |
+| `GET /projects/{p}/tracking-plan` | The plan with 7-day volume per event (`volume=false` skips it) |
+| `PUT /projects/{p}/tracking-plan` | `{events: [{event, description?, owner?, status?, properties?}], remove?: [event], replace?: bool}` (write scope) |
+| `GET /projects/{p}/tracking-plan/violations` | Plan vs. arrivals since `since` (default 7d) |
+
+| `GET /projects/{p}/lookup-tables` | Lookup tables with key, columns and row counts |
+| `GET /projects/{p}/lookup-tables/{name}` | One table with `sample` rows |
+| `PUT /projects/{p}/lookup-tables/{name}` | Raw CSV body with `?key=prop:plan_id`, or JSON `{key, csv}` (write scope). First column = key |
+| `DELETE /projects/{p}/lookup-tables/{name}` | Delete a table |
+
+Timeseries responses and `/anomalies` include `annotations` for their window. Any analytics
+dimension (breakdown, `group_by`, funnel `breakdown`, `filter`) can be `lookup:<table>.<column>`.
+
+## Data export
+
+See [export](export.md). Write scope.
+
+| Method & path | Description |
+| --- | --- |
+| `POST /projects/{p}/exports` | Start an export: `{dataset?: events\|errors\|sessions\|spans, format?: ndjson\|parquet, since?, until?}`; `?wait=<secs>` (max 60) |
+| `GET /projects/{p}/exports` | Recent exports |
+| `GET /projects/{p}/exports/{id}` | Status with `download_url` when done |
+| `GET /projects/{p}/exports/{id}/download` | The file (kept 7 days) |
+| `GET /projects/{p}/export-schedules` | Scheduled exports |
+| `POST /projects/{p}/export-schedules` | `{name, datasets?, format?, frequency?: hourly\|daily, start?, destination: {kind: server} \| {kind: s3, bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}}` |
+| `POST /projects/{p}/export-schedules/{name}/run` | Write every due period now |
+| `DELETE /projects/{p}/export-schedules/{name}` | Delete a schedule |
+| `GET /projects/{p}/cohort-syncs` | Cohort syncs (membership changes to a webhook) |
+| `POST /projects/{p}/cohort-syncs` | `{cohort, url, frequency?: hourly\|daily}`; returns the signing `secret` once |
+| `POST /projects/{p}/cohort-syncs/{id}/run` | Sync now |
+| `DELETE /projects/{p}/cohort-syncs/{id}` | Delete |
 
 ## Debug files
 

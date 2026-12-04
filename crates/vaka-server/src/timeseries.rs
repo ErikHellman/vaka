@@ -403,6 +403,7 @@ pub async fn errors_timeseries(state: &AppState, p: &Principal, a: ErrorSeriesPa
         out["group_by"] = json!(g);
         out["groups"] = json!(groups);
     }
+    out["annotations"] = crate::annotations::in_range(state, &project.id, since, until).await;
     Ok(out)
 }
 
@@ -486,6 +487,7 @@ pub async fn performance_timeseries(state: &AppState, p: &Principal, a: crate::p
             .map(|(key, total, rows)| json!({"key": key, "total": total, "series": if opts.fill { fill(rows, &b, w.since, until, &empty) } else { rows }}))
             .collect();
     }
+    out["annotations"] = crate::annotations::in_range(state, &proj.id, w.since, until).await;
     Ok(out)
 }
 
@@ -567,6 +569,7 @@ pub async fn sessions_timeseries(state: &AppState, p: &Principal, a: SessionSeri
             .map(|(key, total, rows)| json!({"key": key, "total": total, "series": if opts.fill { fill(rows, &b, since, until, &empty) } else { rows }}))
             .collect();
     }
+    out["annotations"] = crate::annotations::in_range(state, &project.id, since, until).await;
     Ok(out)
 }
 

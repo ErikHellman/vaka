@@ -41,6 +41,9 @@ Without a key and endpoint the SDK stays disabled and every call is a no-op.
 | `flag_properties` | `{}` | Properties sent with every flag evaluation |
 | `distinct_id` | random per process | Id used for sessions, events and flag bucketing |
 | `flush_interval` | `5.0` | Seconds between batches (errors are sent immediately) |
+| `profiles_sample_rate` | `0.0` | Chance that this process runs the sampling profiler ([profiling.md](profiling.md)) |
+| `profile_interval` / `profile_chunk` | `0.01` / `30.0` | Seconds between samples / between sent profiles |
+| `metrics_flush_interval` | `10.0` | Seconds between sends of aggregated [custom metrics](#custom-metrics) |
 | `debug` | `False` (or `$VAKA_DEBUG=1`) | Log SDK activity to stderr |
 
 ## API
@@ -102,6 +105,31 @@ escapes (it is captured and re-raised). With a schedule, the monitor is created 
 Errors captured during the run carry the tag `monitor.check_in_id`. `check_in` returns `False`
 instead of raising when the check-in fails. Plain `@vaka.monitor` without a slug still only
 reports exceptions.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets, aggregated in memory and sent every
+`metrics_flush_interval` seconds (and on `vaka.flush()` / `vaka.shutdown()`) as `metric` items.
+
+```python
+vaka.metrics.count("checkout.completed", tags={"region": "eu"})   # value defaults to 1
+vaka.metrics.gauge("queue.depth", 42)
+vaka.metrics.distribution("db.query", 12.5, unit="millisecond")
+vaka.metrics.set("active.accounts", account_id)                  # unique members
+
+with vaka.metrics.timing("report.render", tags={"format": "pdf"}):  # duration in ms
+    render()
+
+@vaka.metrics.timing("job.run")                                  # also on async def
+def run(): ...
+```
+
+One series per kind, name, unit and tags: counters add up, gauges keep the last value plus
+count/sum/min/max, distributions keep count/sum/min/max and up to 1000 samples for percentiles,
+sets keep up to 1000 unique members. Names are 1 to 200 letters, digits and `_ . - / :`; invalid
+names are dropped. Keep tags (up to 20) low-cardinality: no user ids or raw URLs. At most 2000
+series are buffered between sends. Items carry `release`, `environment` and the active
+OpenTelemetry trace id, and go through `before_send`. See [custom metrics](metrics.md).
 
 ## User feedback
 
@@ -205,6 +233,15 @@ Streamed OpenAI chat completions need `stream_options={"include_usage": True}` f
 MCP servers: put `@vaka.ai.mcp_tool()` under FastMCP's `@mcp.tool()` so every call is a
 `tools/call` server span (results with `isError` count as failures), or wrap any request handler in
 `with vaka.ai.mcp_request("resources/read", uri, session_id=...)`.
+
+## Profiling
+
+`vaka.init(profiles_sample_rate=0.1)` starts a daemon thread that samples every thread's Python
+stack 100 times a second (wall-clock time; threads waiting on locks, `selectors` or `queue.get`
+are skipped) and sends a profile every 30 s. With `vaka.otel.setup()`, samples from a thread
+running exactly one root or server span carry its trace id, so Vaka ties them to the transaction
+(one request per thread, as in WSGI servers; asyncio requests share a thread and stay
+unattributed). See [profiling.md](profiling.md).
 
 ## Feature flags
 

@@ -2,17 +2,20 @@
 mod admin;
 mod agents;
 mod alerts;
+mod annotations;
 mod anomalies;
 mod api;
 mod auth;
 mod autocapture;
 mod ch;
+mod cohort_sync;
 mod cohorts;
 mod config;
 mod cron;
 mod db;
 mod docs;
 mod attachments;
+mod exports;
 mod minidumps;
 mod feedback;
 mod fixctx;
@@ -25,8 +28,12 @@ mod ingest_controls;
 mod ingest;
 mod insights;
 mod live;
+mod lookups;
 mod maintenance;
 mod mcp;
+mod metric_alerts;
+mod metrics;
+mod metrics_otlp;
 mod migrate_db;
 mod models;
 mod netguard;
@@ -38,7 +45,9 @@ mod otp;
 mod ownership;
 mod people;
 mod perf;
+mod perfissues;
 mod processor;
+mod profiling;
 mod product;
 mod projects;
 mod query;
@@ -46,6 +55,7 @@ mod ratelimit;
 mod readonly;
 mod replay;
 mod s3;
+mod spaninsights;
 mod scrub;
 mod secretbox;
 mod sms;
@@ -53,6 +63,7 @@ mod state;
 mod symbolicate;
 mod timeline;
 mod timeseries;
+mod tracking_plan;
 mod util;
 
 use axum::http::{HeaderValue, Method};
@@ -139,16 +150,21 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("VAKA_READ_ONLY is set: metadata writes are refused");
     }
     processor::spawn(state.clone(), work_rx);
+    profiling::spawn(state.clone());
+    metrics::spawn(state.clone());
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
     ingest_controls::spawn_flusher(state.clone());
     alerts::spawn_digest_scheduler(state.clone());
     alerts::spawn_delivery_worker(state.clone());
     monitors::spawn_scheduler(state.clone());
+    perfissues::spawn(state.clone());
     feedback::spawn_worker(state.clone());
     attachments::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
+    exports::spawn_worker(state.clone());
+    cohort_sync::spawn_worker(state.clone());
     agents::spawn_settings_loader(state.clone());
 
     let ingest_cors = CorsLayer::new()
@@ -213,6 +229,8 @@ async fn main() -> anyhow::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
+    // Metrics are aggregated in memory: write what is buffered before exiting.
+    metrics::flush(&state).await;
     Ok(())
 }
 

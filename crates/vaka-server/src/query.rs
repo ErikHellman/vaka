@@ -59,7 +59,7 @@ pub async fn project_json(state: &AppState, proj: &ProjectInfo, include_keys: bo
 
 const ISSUE_COLS: &str = "i.id, i.short_id, i.project_id, i.fingerprint, i.title, i.culprit, i.level, i.platform, i.status, i.assignee_id, \
     i.first_seen, i.last_seen, i.times_seen, i.first_release, i.last_release, i.resolved_at, i.resolved_in_release, i.regressed_at, \
-    i.ignored_until, i.owners, p.slug AS project_slug, u.email AS assignee_email, mi.short_id AS merged_short_id";
+    i.ignored_until, i.owners, i.kind, p.slug AS project_slug, u.email AS assignee_email, mi.short_id AS merged_short_id";
 
 fn issue_json(state: &AppState, r: &sqlx::any::AnyRow) -> Value {
     let slug = r.s("project_slug");
@@ -73,6 +73,7 @@ fn issue_json(state: &AppState, r: &sqlx::any::AnyRow) -> Value {
         "culprit": r.s("culprit"),
         "level": r.s("level"),
         "platform": r.s("platform"),
+        "kind": if r.s("kind").is_empty() { "error".to_string() } else { r.s("kind") },
         "status": r.s("status"),
         "assignee": r.os("assignee_email"),
         "owners": r.s("owners").split_whitespace().collect::<Vec<_>>(),
@@ -144,6 +145,8 @@ pub struct IssueListParams {
     /// last_seen (default), first_seen, times_seen, events (in window), users (in window)
     pub sort: Option<String>,
     pub limit: Option<i64>,
+    /// error or performance (default both)
+    pub kind: Option<String>,
 }
 
 pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParams) -> QResult<Value> {
@@ -176,10 +179,13 @@ pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParam
             &ch_params,
         )
         .await?;
-    let count_map: std::collections::HashMap<String, (i64, i64)> = counts
+    let mut count_map: std::collections::HashMap<String, (i64, i64)> = counts
         .iter()
         .map(|r| (r["issue_id"].as_str().unwrap_or("").to_string(), (r["events"].as_i64().unwrap_or(0), r["users"].as_i64().unwrap_or(0))))
         .collect();
+    for (id, n) in crate::perfissues::counts(state, &project.id, since, params.release.as_deref(), params.environment.as_deref()).await? {
+        count_map.insert(id, (n, 0));
+    }
 
     let mut sql = format!("{} WHERE i.project_id = $1", issue_select());
     if status != "all" {
@@ -192,6 +198,12 @@ pub async fn list_issues(state: &AppState, p: &Principal, params: IssueListParam
         sql.push_str(" AND (LOWER(i.title) LIKE $3 OR LOWER(i.culprit) LIKE $3)");
     } else {
         sql.push_str(" AND $3 = $3");
+    }
+    match params.kind.as_deref().unwrap_or("") {
+        "" | "all" => {}
+        "error" => sql.push_str(" AND i.kind = 'error'"),
+        "performance" => sql.push_str(" AND i.kind = 'performance'"),
+        _ => return Err(ApiError::bad("kind must be error or performance")),
     }
     let windowed = params.release.is_some() || params.environment.is_some();
     sql.push_str(match sort.as_str() {
@@ -291,6 +303,9 @@ async fn late_symbolicate(state: &AppState, project_id: &str, ev: &mut Value) {
 
 pub async fn get_issue(state: &AppState, p: &Principal, id: &str) -> QResult<Value> {
     let mut issue = issue_for(state, p, id).await?;
+    if issue["kind"] == "performance" {
+        return crate::perfissues::issue_details(state, issue).await;
+    }
     let issue_id = issue["id"].as_str().unwrap_or("").to_string();
     let project_id = issue["project_id"].as_str().unwrap_or("").to_string();
     let params = [("p", project_id.clone()), ("i", issue_id.clone())];
@@ -376,6 +391,9 @@ pub async fn get_issue(state: &AppState, p: &Principal, id: &str) -> QResult<Val
 
 pub async fn list_issue_events(state: &AppState, p: &Principal, id: &str, limit: Option<i64>) -> QResult<Value> {
     let issue = issue_for(state, p, id).await?;
+    if issue["kind"] == "performance" {
+        return crate::perfissues::list_occurrences(state, &issue, limit).await;
+    }
     let rows = state
         .ch
         .query(
@@ -742,7 +760,7 @@ pub fn dimension_expr(d: &str) -> Option<String> {
 pub const DIMENSIONS: &[&str] = &[
     "path", "url", "hostname", "referrer", "referrer_url", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "country", "device", "device_model", "browser", "browser_version", "os", "os_version", "app_version", "release", "environment",
-    "platform", "event", "type", "screen", "prop:<name>", "group:<type>", "user_prop:<name>", "group_prop:<type>:<name>", "cohort (filter only: saved cohort name, `!name` to exclude)",
+    "platform", "event", "type", "screen", "prop:<name>", "lookup:<table>.<column>", "group:<type>", "user_prop:<name>", "group_prop:<type>:<name>", "cohort (filter only: saved cohort name, `!name` to exclude)",
 ];
 
 pub(crate) struct Where {
@@ -780,6 +798,14 @@ pub(crate) async fn analytics_where(state: &AppState, project_id: &str, a: &Anal
             continue;
         }
         let name = *FILTER_NAMES.get(i).ok_or_else(|| ApiError::bad("at most 8 filters"))?;
+        if dim.starts_with("lookup:") {
+            let (expr, ps) = crate::lookups::lookup_expr(state, project_id, dim, crate::lookups::SLOTS_FILTER[i]).await?;
+            let (cond, value) = expr_cond(&expr, val, name);
+            conds.push(cond);
+            params.extend(ps);
+            params.push((name, value));
+            continue;
+        }
         let (cond, value) = filter_cond(dim, val, name)?;
         conds.push(cond);
         params.push((name, value));
@@ -793,7 +819,7 @@ pub(crate) async fn analytics_where(state: &AppState, project_id: &str, a: &Anal
 pub fn split_filter(s: &str) -> Option<(String, String)> {
     let s = s.trim_start();
     let parts = match s.split(':').next()? {
-        "prop" | "group" | "user_prop" => 2,
+        "prop" | "lookup" | "group" | "user_prop" => 2,
         "group_prop" => 3,
         _ => 1,
     };
@@ -811,13 +837,18 @@ pub(crate) fn filter_cond(dim: &str, val: &str, name: &str) -> QResult<(String, 
         return c;
     }
     let expr = dimension_expr(dim).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dim}`; valid: {}", DIMENSIONS.join(", "))))?;
-    Ok(if let Some(v) = val.strip_prefix('~') {
+    Ok(expr_cond(&expr, val, name))
+}
+
+/// A filter condition on any SQL expression (see `filter_cond`).
+pub(crate) fn expr_cond(expr: &str, val: &str, name: &str) -> (String, String) {
+    if let Some(v) = val.strip_prefix('~') {
         (format!("positionCaseInsensitive({expr}, {{{name}:String}}) > 0"), v.to_string())
     } else if let Some(v) = val.strip_prefix('!') {
         (format!("{expr} != {{{name}:String}}"), v.to_string())
     } else {
         (format!("{expr} = {{{name}:String}}"), val.to_string())
-    })
+    }
 }
 
 const METRICS: &str = "uniq(visitor_id) AS visitors, countIf(type = 'pageview') AS pageviews, countIf(type = 'screen_view') AS screen_views, \
@@ -857,8 +888,9 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
         .await?;
     out["series"] = json!(if opts.fill { ts::fill(rows, &b, w.since, w.until, &empty) } else { rows });
     if let Some(dim) = opts.group_by.as_deref().filter(|d| !d.is_empty()) {
-        let expr = dimension_expr(dim).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dim}`; valid: {}", DIMENSIONS.join(", "))))?;
+        let (expr, lk) = crate::lookups::dim_expr(state, &project.id, dim, crate::lookups::SLOT_GROUP).await?;
         let mut ps = w.params.clone();
+        ps.extend(lk);
         ps.push(("glim", opts.limit.unwrap_or(10).clamp(1, 50).to_string()));
         let rows = state
             .ch
@@ -878,13 +910,15 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
             .map(|(key, _, rows)| json!({"key": key, "series": if opts.fill { ts::fill(rows, &b, w.since, w.until, &empty) } else { rows }}))
             .collect();
     }
+    out["annotations"] = crate::annotations::in_range(state, &project.id, w.since, w.until).await;
     Ok(out)
 }
 
 pub async fn analytics_breakdown(state: &AppState, p: &Principal, a: AnalyticsParams, dimension: &str, limit: Option<i64>) -> QResult<Value> {
     let project = project_for(state, p, &a.project).await?;
-    let expr = dimension_expr(dimension).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dimension}`; valid: {}", DIMENSIONS.join(", "))))?;
+    let (expr, lk) = crate::lookups::dim_expr(state, &project.id, dimension, crate::lookups::SLOT_BREAKDOWN).await?;
     let mut w = analytics_where(state, &project.id, &a).await?;
+    w.params.extend(lk);
     w.params.push(("lim", limit.unwrap_or(10).clamp(1, 1000).to_string()));
     let rows = state
         .ch

@@ -46,6 +46,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/issues/{id}/fingerprints", get(issue_fingerprints))
         .route("/api/v1/issues/{id}/unmerge", post(unmerge_issue))
         .route("/api/v1/issues/{id}/fix-context", get(fix_context))
+        .merge(crate::spaninsights::router())
+        .merge(crate::perfissues::router())
         .route("/api/v1/issues/{id}/precursors", get(issue_precursors))
         .route("/api/v1/projects/{p}/sessions/{session_id}/timeline", get(session_timeline))
         .route("/api/v1/projects/{p}/performance/summary", get(perf_summary))
@@ -56,6 +58,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/performance/breakdown", get(perf_breakdown))
         .route("/api/v1/projects/{p}/performance/compare", get(perf_compare))
         .route("/api/v1/projects/{p}/traces/{trace_id}", get(get_trace))
+        .route("/api/v1/projects/{p}/profiles", get(list_profiles))
+        .route("/api/v1/projects/{p}/profiles/hotspots", get(profile_hotspots))
+        .route("/api/v1/projects/{p}/profiles/compare", get(compare_profile_hotspots))
         .route("/api/v1/issues/{id}/links", get(list_links).post(add_link))
         .route("/api/v1/issues/{id}/links/{link}", delete(delete_link))
         .route("/api/v1/projects/{p}/analytics/summary", get(analytics_summary))
@@ -132,7 +137,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/users", get(list_users))
         .route("/api/v1/users/invite", post(invite_user))
         .route("/api/v1/users/{id}", patch(update_user).delete(delete_user))
+        .merge(crate::annotations::router())
+        .merge(crate::tracking_plan::router())
+        .merge(crate::lookups::router())
+        .merge(crate::exports::router())
+        .merge(crate::cohort_sync::router())
         .route("/api/v1/openapi.json", get(|| async { Json(crate::openapi::spec()) }))
+        .merge(crate::metrics::api_router())
 }
 
 async fn list_feedback(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::feedback::ListParams>) -> J {
@@ -363,6 +374,20 @@ async fn perf_traces(State(s): State<AppState>, p: Principal, Path(project): Pat
 
 async fn perf_breakdown(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<PerfQuery>) -> J {
     Ok(Json(crate::perf::span_breakdown(&s, &p, q.params(project)).await?))
+}
+
+async fn list_profiles(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::profiling::HotspotParams>) -> J {
+    q.project = project;
+    Ok(Json(crate::profiling::list_profiles(&s, &p, q).await?))
+}
+
+async fn profile_hotspots(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::profiling::HotspotParams>) -> J {
+    q.project = project;
+    Ok(Json(crate::profiling::hotspots(&s, &p, q).await?))
+}
+
+async fn compare_profile_hotspots(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<crate::profiling::CompareQuery>) -> J {
+    Ok(Json(crate::profiling::compare_query(&s, &p, project, q).await?))
 }
 
 async fn perf_compare(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<PerfQuery>) -> J {
@@ -621,6 +646,7 @@ struct IssueQuery {
     since: Option<String>,
     sort: Option<String>,
     limit: Option<i64>,
+    kind: Option<String>,
 }
 
 async fn list_issues(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<IssueQuery>) -> J {
@@ -628,7 +654,7 @@ async fn list_issues(State(s): State<AppState>, p: Principal, Path(project): Pat
         query::list_issues(
             &s,
             &p,
-            IssueListParams { project, status: q.status, query: q.query, release: q.release, environment: q.environment, since: q.since, sort: q.sort, limit: q.limit },
+            IssueListParams { project, status: q.status, query: q.query, release: q.release, environment: q.environment, since: q.since, sort: q.sort, limit: q.limit, kind: q.kind },
         )
         .await?,
     ))
@@ -1479,6 +1505,12 @@ pub async fn create_rule_inner(s: &AppState, p: &Principal, b: RuleBody) -> QRes
     }
     if trigger == "ai_spend" && b.threshold.unwrap_or(10) < 1 {
         return Err(ApiError::bad("for ai_spend, threshold is USD (or tokens with filters.unit = \"tokens\") in the last 24 hours, at least 1"));
+    }
+    if trigger == crate::metric_alerts::TRIGGER {
+        crate::metric_alerts::validate(project_id.as_deref(), &b.filters, b.threshold).map_err(ApiError::bad)?;
+        if channel == "github_issue" {
+            return Err(ApiError::bad("github_issue works with issue triggers; use github_dispatch or a webhook for metric alerts"));
+        }
     }
     if trigger == "perf_regression" && !(1..=1000).contains(&b.threshold.unwrap_or(20)) {
         return Err(ApiError::bad("for perf_regression, threshold is the p95 increase in percent (1 to 1000, default 20)"));

@@ -36,6 +36,8 @@ public enum Vaka {
         public var sessionTimeout: TimeInterval
         /// Seconds between batched sends.
         public var flushInterval: TimeInterval
+        /// Seconds between sends of aggregated custom metrics (`Vaka.metrics`). Defaults to 10.
+        public var metricsFlushInterval: TimeInterval
         /// Send as soon as this many items are queued.
         public var maxBatchSize: Int
         /// Print SDK diagnostics to the console.
@@ -58,6 +60,7 @@ public enum Vaka {
             appHangThreshold: TimeInterval = 2,
             sessionTimeout: TimeInterval = 30,
             flushInterval: TimeInterval = 10,
+            metricsFlushInterval: TimeInterval = 10,
             maxBatchSize: Int = 50,
             debug: Bool = false,
             enabled: Bool = true,
@@ -74,6 +77,7 @@ public enum Vaka {
             self.appHangThreshold = appHangThreshold
             self.sessionTimeout = sessionTimeout
             self.flushInterval = flushInterval
+            self.metricsFlushInterval = metricsFlushInterval
             self.maxBatchSize = maxBatchSize
             self.debug = debug
             self.enabled = enabled
@@ -143,7 +147,7 @@ public enum Vaka {
         client?.setTag(key, value)
     }
 
-    /// Send queued items now.
+    /// Send queued items, including buffered `metrics`, now.
     public static func flush() {
         client?.flush()
     }

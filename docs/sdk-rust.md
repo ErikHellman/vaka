@@ -21,7 +21,11 @@ vaka-sdk = { version = "0.5", features = ["tracing"] }
 | `sessions` | `true` | One session per process for crash-free rates |
 | `in_app_include` | empty | Path prefixes that count as your code, e.g. `["myapp::"]`; empty means everything except std, core, alloc, tokio and similar runtime frames |
 | `flush_interval` | 5 s | Batch interval |
+| `metrics_flush_interval` | 10 s | How often aggregated [custom metrics](#custom-metrics) are sent |
 | `debug` | `false` | Log SDK activity to stderr |
+| `platform` | `rust` | Platform for every item; apps set `ios`, `android`, `macos`, `windows` or `linux` so release health and analytics split by it |
+| `os_version` | none | OS version, sent with errors, events and feedback |
+| `device_model` | none | Device model, e.g. `iPhone17,1`, sent with errors, events and feedback |
 
 ## API
 
@@ -50,6 +54,24 @@ req.finish();                                  // or drop it
 
 With feature `tracing`, `vaka_sdk::tracing_layer::VakaLayer` turns `tracing` events into
 breadcrumbs, and `error!` events into Vaka errors.
+
+## Custom metrics
+
+Counters, gauges, distributions and sets are aggregated in memory and sent every 10 seconds (and on
+`flush()` and when the guard is dropped). Query them with `list_metrics` and `query_metric`; see
+[metrics](metrics.md).
+
+```rust
+use vaka_sdk::metrics;
+
+metrics::count("checkout.completed", 1.0, &[("region", "eu")]);
+metrics::gauge("queue.depth", queue.len() as f64, None, &[]);
+metrics::distribution("db.query", ms, Some("millisecond"), &[("table", "orders")]);
+metrics::set("active.accounts", &account.id, &[]);   // unique count; hashed by Vaka
+let rows = metrics::timing("report.build", &[], || build_report());   // duration in ms
+```
+
+Keep tag values low-cardinality (no user ids or raw URLs). Before `init` these calls do nothing.
 
 ## User feedback
 

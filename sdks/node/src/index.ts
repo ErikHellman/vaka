@@ -12,7 +12,9 @@ import type { Instrumentation } from '@opentelemetry/instrumentation';
 import { addSourceContext, parseStack, type Frame } from './stack';
 import { currentScope, globalScope, withScope, _resetScopes, type Breadcrumb, type Level, type User, type Scope } from './scope';
 import { Transport, type Item } from './transport';
+import { MetricsAggregator, type MetricOptions } from './metrics';
 import { startOtel, vakaLogRecordProcessor, vakaSpanExporter, VakaScopeSpanProcessor } from './otel';
+import { Profiler, VakaProfilerSpanProcessor } from './profiler';
 import {
   installBreadcrumbs,
   installProcessHandlers,
@@ -23,9 +25,10 @@ import {
   uninstallIntegrations,
 } from './integrations';
 
-export type { Frame, Breadcrumb, Level, User, Scope, Item };
+export type { Frame, Breadcrumb, Level, User, Scope, Item, MetricOptions };
+export type { MetricTags } from "./metrics";
 export type { ReqLike } from "./integrations";
-export { parseStack, withScope, currentScope, vakaSpanExporter, vakaLogRecordProcessor, VakaScopeSpanProcessor };
+export { parseStack, withScope, currentScope, vakaSpanExporter, vakaLogRecordProcessor, VakaScopeSpanProcessor, VakaProfilerSpanProcessor };
 export { traceAgent, traceTool, traceLlm, recordUsage, readResponse, instrumentOpenAI, instrumentAnthropic, instrumentMcpServer } from './ai';
 export type { AiOptions, AgentOptions, LlmCall, LlmResult, Usage } from './ai';
 
@@ -90,6 +93,15 @@ export interface Options {
   beforeSend?: (item: Item) => Item | null;
   /** How often queued items are sent (default 2000 ms). Errors go out at once. */
   flushIntervalMs?: number;
+  /**
+   * Chance (0..1) that this process runs the V8 CPU profiler and sends profiles (default 0: off).
+   * Costs a few percent of CPU while on; Vaka's `profile_hotspots` then names the hot functions.
+   */
+  profilesSampleRate?: number;
+  /** How long each CPU profile records before it is sent (default 30000 ms). */
+  profileChunkMs?: number;
+  /** How often aggregated custom metrics are sent (default 10000 ms). */
+  metricsFlushIntervalMs?: number;
   /** Log SDK activity to stderr. */
   debug?: boolean;
 }
@@ -118,6 +130,9 @@ type Resolved = Required<Pick<Options, 'key' | 'endpoint' | 'environment'>> & Op
 let opts: Resolved | undefined;
 let transport: Transport | undefined;
 let otelSdk: NodeSDK | undefined;
+let profiler: Profiler | undefined;
+let aggregator: MetricsAggregator | undefined;
+let metricsTimer: NodeJS.Timeout | undefined;
 const processId = randomUUID();
 
 function log(...a: unknown[]) {
@@ -155,6 +170,7 @@ export function init(options: Options = {}): void {
     errorSampleRate: 1,
     flagsCacheTtlMs: 30000,
     flushIntervalMs: 2000,
+    metricsFlushIntervalMs: 10000,
     ...options,
     key,
     endpoint,
@@ -164,6 +180,9 @@ export function init(options: Options = {}): void {
   };
   const o = opts;
   transport = new Transport({ endpoint, key, sdk: SDK, flushIntervalMs: o.flushIntervalMs!, log });
+  aggregator = new MetricsAggregator(log);
+  metricsTimer = setInterval(flushMetrics, o.metricsFlushIntervalMs!);
+  metricsTimer.unref?.();
   if (o.breadcrumbs) installBreadcrumbs(endpoint, (b) => addBreadcrumb(b));
   if (o.captureUnhandled) {
     installProcessHandlers({
@@ -192,6 +211,21 @@ export function init(options: Options = {}): void {
     } catch (e) {
       log('OpenTelemetry setup failed:', String(e));
     }
+  }
+  const pRate = o.profilesSampleRate ?? 0;
+  if (pRate > 0 && Math.random() < pRate) {
+    profiler = new Profiler({
+      endpoint,
+      key,
+      sdk: SDK,
+      release: o.release,
+      environment: o.environment,
+      serviceName: o.serviceName,
+      intervalMs: 10,
+      chunkMs: o.profileChunkMs || 30000,
+      log,
+    });
+    void profiler.start();
   }
   process.once('beforeExit', () => void flush());
   log('initialized', endpoint, o.release || '(no release)', o.environment);
@@ -622,6 +656,54 @@ function enqueue(item: Item, urgent = false): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Custom metrics
+// ---------------------------------------------------------------------------
+
+function record(kind: 'counter' | 'gauge' | 'distribution' | 'set', name: string, value: number | string, o?: MetricOptions): void {
+  if (!opts || !aggregator) return;
+  aggregator.add(kind, name, value, o, traceId());
+}
+
+function flushMetrics(): void {
+  if (!opts || !aggregator || !aggregator.size) return;
+  for (const item of aggregator.drain({ release: opts.release, environment: opts.environment })) enqueue(item as Item);
+}
+
+/**
+ * Custom metrics, aggregated in memory and sent every 10 s:
+ * `metrics.count('checkout.completed', 1, { tags: { region: 'eu' } })`,
+ * `metrics.gauge('queue.depth', 42)`, `metrics.distribution('db.query', 12.5, { unit: 'millisecond' })`,
+ * `metrics.set('active.accounts', accountId)`. Query them with `list_metrics` / `query_metric`.
+ */
+export const metrics = {
+  /** Add `value` (default 1) to a counter. */
+  count(name: string, value = 1, o?: MetricOptions): void {
+    record('counter', name, value, o);
+  },
+  /** Record the current value of something (queue depth, memory, connections). */
+  gauge(name: string, value: number, o?: MetricOptions): void {
+    record('gauge', name, value, o);
+  },
+  /** Record one sample of a distribution (latency, size); percentiles are computed server-side. */
+  distribution(name: string, value: number, o?: MetricOptions): void {
+    record('distribution', name, value, o);
+  },
+  /** Count unique members (account ids, tenants). Members are hashed by Vaka, never stored. */
+  set(name: string, value: string | number, o?: MetricOptions): void {
+    record('set', name, value, o);
+  },
+  /** Run `fn` and record its duration in milliseconds as a distribution. */
+  async timing<T>(name: string, fn: () => T | Promise<T>, o?: Omit<MetricOptions, 'unit'>): Promise<T> {
+    const t0 = performance.now();
+    try {
+      return await fn();
+    } finally {
+      record('distribution', name, performance.now() - t0, { ...o, unit: 'millisecond' });
+    }
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Feature flags
 // ---------------------------------------------------------------------------
 
@@ -739,11 +821,17 @@ export function wrapHandler<A extends unknown[], R>(fn: (...args: A) => R): (...
 /** Send queued items. Resolves true when everything was delivered within `timeoutMs`. */
 export async function flush(timeoutMs = 5000): Promise<boolean> {
   if (!transport) return true;
+  flushMetrics();
   return transport.flush(timeoutMs);
 }
 
 /** Flush errors and events, then shut down OpenTelemetry (flushing spans and logs). */
 export async function close(timeoutMs = 5000): Promise<boolean> {
+  if (profiler) {
+    const p = profiler;
+    profiler = undefined;
+    await p.stop().catch(() => undefined);
+  }
   const sent = await flush(timeoutMs);
   if (otelSdk) {
     const sdk = otelSdk;
@@ -768,6 +856,9 @@ export async function _reset(): Promise<void> {
   otelSdk = undefined;
   opts = undefined;
   transport = undefined;
+  if (metricsTimer) clearInterval(metricsTimer);
+  metricsTimer = undefined;
+  aggregator = undefined;
   flagCache.clear();
   _resetScopes();
 }

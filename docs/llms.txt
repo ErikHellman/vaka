@@ -62,11 +62,21 @@ Source links need either `set-commits` (repository) or `set_code_mappings`; owne
 
 "Is it slow?", "which endpoint is slowest?", "did the release make it slower?": `performance_summary`,
 `slow_endpoints`, `web_vitals`, `app_startup`, then `span_breakdown` or `list_slow_traces` +
-`get_trace` for where the time goes, and `compare_release_performance` between releases.
+`get_trace` for where the time goes, and `compare_release_performance` between releases. When the app sends CPU profiles, `profile_hotspots` (with `transaction`) names the function and line
+that use the time, and `compare_profile_hotspots` the code that got more expensive between releases.
+For the backend's dependencies use `db_queries` (slow or repeated SQL), `http_dependencies` (third-party
+and internal APIs), `cache_stats` (hit rate) and `queue_stats` (failures, wait time).
+Performance issues (N+1 queries and API calls, slow queries, consecutive HTTP calls, render-blocking
+assets, main-thread I/O) are detected from spans automatically: `list_issues kind=performance`, then
+`get_fix_context` gives the offending spans and a suggested fix.
 
 For trends over time (when did it start, did the fix work, latency per hour) use `errors_timeseries`
 (`group_by=issue` or `release`), `performance_timeseries` and `sessions_timeseries` (crash-free rate per
 release over time).
+
+Custom metrics the app sends (orders, queue depth, cache latency, active accounts): `list_metrics`
+for names, kinds and tag keys, then `query_metric` (`group_by` a tag, `include_traces` to tie a bad
+minute to traces and issues).
 
 ## AI agents and MCP servers
 
@@ -97,6 +107,14 @@ filter to any analytics tool, or `breakdown: "cohort:<name>"` to a funnel. "Wher
 stuck?", "is a button broken?": `frustration_signals` (rage and dead clicks from the browser SDK's
 autocapture, with linked issues). Outbound links, downloads and form submits are `$outbound`,
 `$download` and `$form_submit` events for `analytics_breakdown` and funnels.
+Record deploys, campaigns and outages with `create_annotation`; timeseries and anomaly tools return
+annotations (and release first-seen times) in their window. Check instrumentation against the
+tracking plan with `tracking_plan_violations` (`get_tracking_plan`, `set_tracking_plan`). To analyze
+ids by what they mean (plan id -> tier), upload a CSV with `set_lookup_table` and use the dimension
+`lookup:<table>.<column>` in breakdowns, group_by, funnels and filters. For raw rows (a
+warehouse, a notebook), `export_data` returns an NDJSON or Parquet download link;
+`create_export_schedule` writes hourly or daily files to S3. `create_cohort_sync` sends cohort
+joins and leaves to a webhook (CRM, email tool) hourly or daily.
 
 ## Docs
 
@@ -113,9 +131,13 @@ autocapture, with linked issues). Outbound links, downloads and form submits are
 - [Grafana: the Vaka data source plugin (query types, alerting, live), Infinity datasource, ClickHouse datasource]({{ENDPOINT}}/docs/grafana.md)
 - [Monitoring: heartbeat (cron), HTTP uptime and TLS expiry monitors, check-ins, incidents]({{ENDPOINT}}/docs/monitoring.md)
 - [Performance tracing: spans, Web Vitals, app start]({{ENDPOINT}}/docs/performance.md)
+- [Profiling: CPU profiles, hot functions, pprof upload]({{ENDPOINT}}/docs/profiling.md)
+- [Custom metrics: counters, gauges, distributions, sets]({{ENDPOINT}}/docs/metrics.md)
 - [Feature flags and experiments]({{ENDPOINT}}/docs/flags.md)
 - [Anomaly detection and scheduled digests]({{ENDPOINT}}/docs/anomalies.md)
+- [Data governance: tracking plan, annotations, lookup tables]({{ENDPOINT}}/docs/governance.md)
 - [OpenTelemetry: OTLP traces and logs from any backend]({{ENDPOINT}}/docs/opentelemetry.md)
+- [Data export: NDJSON/Parquet downloads, scheduled S3 exports, cohort sync]({{ENDPOINT}}/docs/export.md)
 - [AI agents and MCP servers: runs, tool failures, token usage and cost]({{ENDPOINT}}/docs/ai-agents.md)
 - [Privacy, retention, user deletion]({{ENDPOINT}}/docs/privacy.md)
 - [Self-hosting: Docker Compose, configuration, backups]({{ENDPOINT}}/docs/self-hosting.md)
