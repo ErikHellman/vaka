@@ -10,6 +10,7 @@ mod config;
 mod cron;
 mod db;
 mod docs;
+mod attachments;
 mod feedback;
 mod fixctx;
 mod geoip;
@@ -141,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
     monitors::spawn_scheduler(state.clone());
     perfissues::spawn(state.clone());
     feedback::spawn_worker(state.clone());
+    attachments::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
 
