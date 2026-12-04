@@ -364,12 +364,24 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
                 platform: s(&a, "platform"),
                 replay_enabled: a.get("replay_enabled").and_then(|v| v.as_bool()),
                 replay_retention_days: i(&a, "replay_retention_days"),
+                file_retention: match a.get("file_retention") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| ToolError::Failed(format!("invalid file_retention: {e}")))?),
+                },
                 ..Default::default()
             };
-            if upd.name.is_none() && upd.platform.is_none() && upd.replay_enabled.is_none() && upd.replay_retention_days.is_none() {
-                return Err(ToolError::Failed("give name, platform, replay_enabled and/or replay_retention_days to change".into()));
+            if upd.name.is_none() && upd.platform.is_none() && upd.replay_enabled.is_none() && upd.replay_retention_days.is_none() && upd.file_retention.is_none() {
+                return Err(ToolError::Failed("give name, platform, replay_enabled, replay_retention_days and/or file_retention to change".into()));
             }
             crate::api::update_project_inner(state, p, &req(&a, "project")?, upd).await?
+        }
+        "storage_usage" => {
+            let proj = query::project_for(state, p, &req(&a, "project")?).await?;
+            crate::storage::usage(state, &proj).await.map_err(ApiError::from)?
+        }
+        "cleanup_storage" => {
+            let dry_run = a.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
+            crate::api::storage_cleanup_inner(state, p, &req(&a, "project")?, dry_run).await?
         }
         "get_install_instructions" => {
             let proj = query::project_for(state, p, &req(&a, "project")?).await?;
@@ -833,6 +845,24 @@ fn prop(ty: &str, desc: &str) -> Value {
     json!({"type": ty, "description": desc})
 }
 
+fn file_retention_prop() -> Value {
+    let int = |d: &str| json!({"type": "integer", "minimum": 0, "description": d});
+    json!({
+        "type": "object",
+        "description": "Retention for stored files; give only the fields to change, 0 turns a limit off. Needs write access.",
+        "additionalProperties": false,
+        "properties": {
+            "debug_keep_releases": int("Keep debug files (source maps, ProGuard, dSYM/ELF/PDB/.sym) of this many newest releases (default 10)"),
+            "debug_active_days": int("Always keep debug files of releases with errors in this many days (default 30)"),
+            "debug_max_age_days": int("Delete debug files of releases last uploaded longer ago than this (default 0 = off)"),
+            "debug_max_storage_mb": int("Delete the oldest releases' debug files while over this size (default 2048)"),
+            "debug_dedupe": {"type": "boolean", "description": "Store identical uploads once and delete uploads a newer one replaced (default true)"},
+            "attachment_max_age_days": int("Delete attachments and minidumps sooner than the event retention (default 0 = event retention)"),
+            "attachment_max_storage_mb": int("Delete the oldest attachments and minidumps while over this size (default 1024)"),
+        }
+    })
+}
+
 fn flag_props(create: bool) -> Vec<(&'static str, Value)> {
     vec![
         ("project", prop("string", "Project slug or id (see list_projects)")),
@@ -912,18 +942,39 @@ pub fn tools() -> Vec<Value> {
         tool(
             "update_project",
             "Update project",
-            "Rename a project or change its platform (for example from javascript to macos once you know the app is a desktop app). \
-             The platform picks the default install guide. Requires write access to the project; the replay settings need an admin token.",
+            "Rename a project or change its platform (for example from javascript to macos once you know the app is a desktop app), \
+             or set file_retention (how long uploaded debug files and attachments are kept). The platform picks the default install guide. Requires write access to the project; the replay settings need an admin token.",
             vec![
                 ("project", project()),
                 ("name", prop("string", "New human-readable name")),
                 ("platform", prop("string", &format!("New platform, one of {}", crate::api::PLATFORMS.join(", ")))),
                 ("replay_enabled", prop("boolean", "Accept session replays from the SDK (admin only)")),
                 ("replay_retention_days", prop("integer", "Days replays are kept, 1-365 (admin only, default 30)")),
+                ("file_retention", file_retention_prop()),
             ],
             &["project"],
             false,
             false,
+        ),
+        tool(
+            "storage_usage",
+            "Storage usage",
+            "Disk space a project's stored files use (debug files per kind, attachments and minidumps, feedback screenshots, replays), \
+             its file_retention settings, and pending_cleanup: what the next hourly cleanup would delete.",
+            vec![("project", project())],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "cleanup_storage",
+            "Clean up stored files",
+            "Apply the project's file_retention now: delete debug files of old releases and replaced uploads, attachments over the \
+             configured age or size, and files no record refers to. Runs hourly anyway. dry_run (default true) only reports. Needs write access.",
+            vec![("project", project()), ("dry_run", prop("boolean", "Only report what would be deleted (default true)"))],
+            &["project"],
+            false,
+            true,
         ),
         tool(
             "get_install_instructions",

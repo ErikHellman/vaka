@@ -56,6 +56,10 @@ pub async fn enforce_retention(state: &AppState) -> anyhow::Result<()> {
         crate::feedback::enforce_retention(state, &p).await?;
         crate::replay::enforce_retention(state, &p).await?;
         crate::attachments::enforce_retention(state, &p).await?;
+        // Per-project file retention: debug files, attachment limits, orphaned files.
+        if let Err(e) = crate::storage::cleanup_project(state, &p, false).await {
+            tracing::warn!("file retention for {} failed: {e:#}", p.slug);
+        }
     }
     Ok(())
 }

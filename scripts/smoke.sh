@@ -1145,6 +1145,38 @@ echo "$MEV" | j 'd["exceptions"][0]["type"]' | grep -q EXCEPTION_ACCESS_VIOLATIO
 [ "$(echo "$MEV" | j 'd["release"]')" = "Crashy@2.0.0" ] || fail "minidump release: $MEV"
 [ "$(echo "$MEV" | j 'sorted(a["kind"] for a in d["attachments"])')" = "['attachment', 'minidump']" ] || fail "minidump attachments: $MEV"
 
+# File retention: identical debug files are stored once, old releases' files go on cleanup.
+FR=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-files\",\"platform\":\"javascript\"}")
+FR_SLUG=$(echo "$FR" | j 'd["slug"]'); FR_ID=$(echo "$FR" | j 'd["id"]')
+[ "$(echo "$FR" | j 'd["file_retention"]["debug_keep_releases"]')" = 10 ] || fail "file_retention default: $FR"
+curl -sf "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"debug_keep_releases":2}}' | j 'd["file_retention"]["debug_keep_releases"]' | grep -qx 2 || fail "file_retention patch"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"debug_keep_releases":-1}}')" = 400 ] || fail "file_retention range"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$FR_SLUG" -d '{"file_retention":{"keep":1}}')" = 400 ] || fail "file_retention unknown field"
+fr_up() { curl -sf -H "authorization: Bearer $TOKEN" -X POST "$VAKA/api/v1/projects/$FR_SLUG/artifacts" -F kind=sourcemap -F "release=$1" -F name=/assets/app.js -F "file=@$SMF"; }
+[ "$(fr_up 1.0.0 | j 'd["deduplicated"]')" = False ] || fail "first upload deduplicated"
+[ "$(fr_up 1.0.0 | j '(d["duplicate"], d["deduplicated"])')" = "(True, True)" ] || fail "duplicate upload"
+[ "$(fr_up 1.1.0 | j '(d["duplicate"], d["deduplicated"])')" = "(False, True)" ] || fail "same file, new release"
+fr_up 1.2.0 >/dev/null || fail "upload 1.2.0"
+FRU=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$FR_SLUG/storage")
+[ "$(echo "$FRU" | j '(d["debug_files"]["files"], d["debug_files"]["uploads"], d["debug_files"]["releases"])')" = "(1, 3, 3)" ] || fail "storage usage: $FRU"
+[ "$(echo "$FRU" | j 'd["pending_cleanup"]["debug_files"]["releases_deleted"]')" = "['1.0.0']" ] || fail "pending cleanup: $FRU"
+if [ -n "${ARTIFACT_DIR:-}" ]; then
+  echo orphan > "$ARTIFACT_DIR/$FR_ID/orphan-upload"; touch -d '2 days ago' "$ARTIFACT_DIR/$FR_ID/orphan-upload"
+fi
+FRC=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$FR_SLUG/storage/cleanup" -d '{"dry_run":false}')
+[ "$(echo "$FRC" | j '(d["debug_files"]["uploads_deleted"], d["debug_files"]["files_deleted"])')" = "(1, 0)" ] || fail "cleanup: $FRC"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$FR_SLUG/artifacts" | j 'sorted(a["release"] for a in d["artifacts"])')" = "['1.1.0', '1.2.0']" ] || fail "artifacts after cleanup"
+if [ -n "${ARTIFACT_DIR:-}" ]; then
+  [ "$(echo "$FRC" | j 'd["orphaned_files"]["files_deleted"]')" = 1 ] || fail "orphan sweep: $FRC"
+  [ ! -e "$ARTIFACT_DIR/$FR_ID/orphan-upload" ] || fail "orphan file left"
+  [ "$(find "$ARTIFACT_DIR/$FR_ID" -type f | wc -l)" = 1 ] || fail "shared debug file removed"
+fi
+FRM=$(curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"tools/call\",\"params\":{\"name\":\"update_project\",\"arguments\":{\"project\":\"$FR_SLUG\",\"file_retention\":{\"debug_keep_releases\":1,\"debug_max_storage_mb\":500}}}}")
+[ "$(echo "$FRM" | j '(d["result"]["structuredContent"]["file_retention"]["debug_keep_releases"], d["result"]["structuredContent"]["file_retention"]["debug_max_storage_mb"])')" = "(1, 500)" ] || fail "mcp file_retention: $FRM"
+FRM=$(curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"tools/call\",\"params\":{\"name\":\"cleanup_storage\",\"arguments\":{\"project\":\"$FR_SLUG\"}}}")
+[ "$(echo "$FRM" | j '(d["result"]["structuredContent"]["dry_run"], d["result"]["structuredContent"]["debug_files"]["releases_deleted"])')" = "(True, ['1.1.0'])" ] || fail "mcp cleanup_storage dry run: $FRM"
+curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"tools/call\",\"params\":{\"name\":\"storage_usage\",\"arguments\":{\"project\":\"$FR_SLUG\"}}}" | j 'd["result"]["structuredContent"]["debug_files"]["uploads"]' | grep -qx 2 || fail "mcp storage_usage"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"
