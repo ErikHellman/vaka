@@ -291,10 +291,26 @@ async fn process_error(
     let symbolicated = crate::symbolicate::symbolicate(state, &project.id, &release, &platform, &mut exceptions, &images).await;
 
     let message = item.message.clone().unwrap_or_default();
-    let fingerprint = crate::grouping::fingerprint(&platform, &exceptions, Some(&message), item.fingerprint.as_deref());
-    let title = crate::grouping::title(&exceptions, Some(&message));
-    let culprit = crate::grouping::culprit(&exceptions);
     let level = item.level.clone().unwrap_or_else(|| if item.fatal.unwrap_or(false) { "fatal".into() } else { "error".into() });
+    let rules = crate::grouping_rules::for_project(state, &project.id).await;
+    crate::grouping_rules::apply_stack_rules(&rules, &mut exceptions);
+    let environment = item.environment.clone().unwrap_or_else(|| "production".into());
+    let grouping = crate::grouping_rules::group(
+        &rules,
+        &crate::grouping_rules::EventView {
+            platform: &platform,
+            exceptions: &exceptions,
+            message: &message,
+            level: &level,
+            release: &release,
+            environment: &environment,
+            tags: &item.tags,
+        },
+        item.fingerprint.as_deref(),
+    );
+    let fingerprint = grouping.fingerprint;
+    let title = grouping.title.unwrap_or_else(|| crate::grouping::title(&exceptions, Some(&message)));
+    let culprit = crate::grouping::culprit(&exceptions);
     let ts = item.timestamp.as_ref().and_then(parse_timestamp).unwrap_or(received_at);
 
     let (issue_id, change) = upsert_issue(state, project, &fingerprint, &title, &culprit, &level, &platform, &release, ts).await?;
@@ -415,11 +431,16 @@ pub async fn upsert_issue(
     ts: i64,
 ) -> anyhow::Result<(String, IssueChange)> {
     let select = |fp: String| async move {
-        sqlx::query("SELECT id, status, ignored_until, resolved_in_release FROM issues WHERE project_id = $1 AND fingerprint = $2")
-            .bind(&project.id)
-            .bind(fp)
-            .fetch_optional(&state.db)
-            .await
+        sqlx::query(
+            "SELECT id, status, ignored_until, resolved_in_release, title, culprit, \
+             CASE WHEN fingerprint = $2 THEN 0 ELSE 1 END AS redirected FROM issues WHERE id = \
+             COALESCE((SELECT issue_id FROM issue_fingerprints WHERE project_id = $1 AND fingerprint = $2), \
+             (SELECT id FROM issues WHERE project_id = $1 AND fingerprint = $2))",
+        )
+        .bind(&project.id)
+        .bind(fp)
+        .fetch_optional(&state.db)
+        .await
     };
     let mut existing = select(fingerprint.to_string()).await?;
     let (mut fingerprint, mut title, mut culprit) = (fingerprint, title, culprit);
@@ -461,6 +482,12 @@ pub async fn upsert_issue(
         Some(row) => {
             let id = row.s("id");
             let status = row.s("status");
+            // Events that reach a merged issue through a redirect keep the target's title.
+            let (title, culprit) = if row.i("redirected") == 1 {
+                (row.s("title"), row.s("culprit"))
+            } else {
+                (title.to_string(), culprit.to_string())
+            };
             let now = now_ms();
             let mut regressed = status == "resolved";
             // An event from a release older than the one with the fix is not a regression.
@@ -480,7 +507,7 @@ pub async fn upsert_issue(
                  resolved_at = CASE WHEN $4 = 1 THEN NULL ELSE resolved_at END, title = $6, culprit = $7 WHERE id = $8",
             )
             .bind(ts).bind(release).bind(&new_status).bind(regressed as i64).bind(now)
-            .bind(title).bind(culprit).bind(&id)
+            .bind(&title).bind(&culprit).bind(&id)
             .execute(&state.db)
             .await?;
             Ok((id, if regressed { IssueChange::Regressed } else { IssueChange::Seen }))
