@@ -54,6 +54,7 @@ pub async fn enforce_retention(state: &AppState) -> anyhow::Result<()> {
                 .await?;
         }
         crate::feedback::enforce_retention(state, &p).await?;
+        crate::replay::enforce_retention(state, &p).await?;
         crate::attachments::enforce_retention(state, &p).await?;
     }
     Ok(())
@@ -67,6 +68,7 @@ pub struct ErasureResult {
     pub events: u64,
     pub sessions: u64,
     pub feedback: u64,
+    pub replays: u64,
     pub attachments: u64,
 }
 
@@ -98,7 +100,15 @@ pub async fn erase_user(state: &AppState, project_id: &str, user_id: &str, actor
     let feedback = crate::feedback::erase_user(state, project_id, user_id).await?;
     // Cohort syncs remember which user ids they delivered.
     crate::cohort_sync::erase_user(state, project_id, user_id).await?;
-    crate::auth::audit(state, actor, "erase_user", project_id, &format!("user_id={user_id} errors={} events={} sessions={} feedback={feedback} attachments={attachments}", counts[0], counts[1], counts[2])).await;
+    let replays = crate::replay::erase_user(state, project_id, user_id).await?;
+    crate::auth::audit(
+        state,
+        actor,
+        "erase_user",
+        project_id,
+        &format!("user_id={user_id} errors={} events={} sessions={} feedback={feedback} replays={replays} attachments={attachments}", counts[0], counts[1], counts[2]),
+    )
+    .await;
     Ok(ErasureResult {
         project_id: project_id.into(),
         user_id: user_id.into(),
@@ -106,6 +116,7 @@ pub async fn erase_user(state: &AppState, project_id: &str, user_id: &str, actor
         events: counts[1],
         sessions: counts[2],
         feedback,
+        replays,
         attachments,
     })
 }

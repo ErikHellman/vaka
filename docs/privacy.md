@@ -52,6 +52,14 @@ is optional, visible only to write tokens and admins, and never included in aler
 LLM requests. Screenshots mask password fields and elements marked `data-vaka-mask`. See
 [feedback](feedback.md#privacy).
 
+## Session replay
+
+Replay is off until an admin enables it per project and the app calls `startReplay()`. By default
+all text and inputs are masked in the browser and media is blocked; password, email, phone and card
+fields can't be unmasked. Only sessions with an error are uploaded unless you sample full
+sessions. Replays have their own retention (default 30 days) and are deleted with a user's data.
+See [replay](replay.md#what-is-masked).
+
 ## Event attachments
 
 Text attachments (logs, config) are scrubbed like error messages when scrubbing is on; binary files
@@ -71,7 +79,7 @@ To honour a deletion request (GDPR article 17), delete everything stored for a u
 curl -X DELETE -H "Authorization: Bearer $VAKA_TOKEN" {{ENDPOINT}}/api/v1/projects/web/users/user-123
 ```
 
-or use the MCP tool `delete_user_data`. This removes the user's errors, events, sessions, event attachments and feedback (matched by user id or
+or use the MCP tool `delete_user_data`. This removes the user's errors, events, sessions, replays, event attachments and feedback (matched by user id or
 contact email, with screenshots) and
 is recorded in the audit log. Data sent without `identify` is not linked to a user id and cannot be
 looked up per person.

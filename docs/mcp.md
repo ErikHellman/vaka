@@ -98,6 +98,9 @@ Read (everything a read token can call):
 | `list_issue_fingerprints` | Fingerprints that make up an issue; which can be unmerged |
 | `list_feedback` | User feedback with sentiment, topics and linked issue; filters for status, sentiment, topic, release, flag, issue, user, screenshots and text ([feedback](feedback.md)) |
 | `get_feedback` | One feedback item with its screenshots as images |
+| `list_replays` | Session replays with duration, pages, clicks, rage/dead clicks and errors; filter by issue, user, session, release, URL ([replay](replay.md)) |
+| `get_replay` | A replay as text: summary, issues hit and the action log (clicks, typing, navigation, HTTP, console, errors) |
+| `get_replay_snapshot` | The page at a moment of a replay as an indented DOM outline (`at` = seconds, `error` or `end`) |
 | `feedback_summary` | Feedback counts by sentiment, topic, release, flag variant, day, status, platform or source, with quotes |
 | `list_attachments` | Files uploaded with error events (logs, config) and minidumps, by event or issue ([attachments](attachments.md)) |
 | `get_attachment` | One attachment; text files inline (tail or head, up to 1 MB) |
@@ -139,7 +142,7 @@ Write:
 | `export_data` / `get_export` / `list_exports` | Export raw events, errors, sessions or spans as NDJSON or Parquet with a download link ([export](export.md)) |
 | `create_export_schedule` / `list_export_schedules` / `run_export_schedule` / `delete_export_schedule` | Hourly or daily raw exports to S3-compatible storage |
 | `create_cohort_sync` / `list_cohort_syncs` / `run_cohort_sync` / `delete_cohort_sync` | Send cohort joins and leaves to a webhook hourly or daily |
-| `delete_user_data` | Delete all data for a user id in a project, including feedback and attachments (cannot be undone) |
+| `delete_user_data` | Delete all data for a user id in a project, including feedback, replays and attachments (cannot be undone) |
 
 Read-only monitoring tools: `list_monitors` (state and uptime), `get_monitor` (recent checks and
 incidents), `list_incidents`, and `get_incident`, which answers "why is it down?" with the

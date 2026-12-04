@@ -782,6 +782,61 @@ curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2"
 curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/users/l-5" >/dev/null || fail "gdpr cohort sync"
 [ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"])')" = "(0, 0)" ] || fail "cohort sync after erasure"
 
+
+# Session replay: refused until enabled; a gzipped segment (as sendBeacon sends it) and a plain
+# one; summary, action log, DOM snapshot, issue filter, raw events (write access) and erasure.
+RID="smoke-replay-$RANDOM$RANDOM"
+REID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+RT=$(($(date +%s) * 1000 - 5000))
+RDIR=$(mktemp -d)
+python3 - "$RID" "$REID" "$RT" "$RDIR" <<'PY'
+import gzip, json, sys
+rid, eid, t, d = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+el = lambda i, tag, attrs, kids: {"type": 2, "id": i, "tagName": tag, "attributes": attrs, "childNodes": kids}
+doc = {"type": 0, "id": 1, "childNodes": [el(2, "html", {}, [el(3, "body", {}, [
+    el(4, "button", {"id": "pay"}, [{"type": 3, "id": 5, "textContent": "Pay now"}]),
+    el(6, "input", {"type": "email", "name": "email"}, []),
+    el(7, "p", {}, [{"type": 3, "id": 8, "textContent": "mail bob@example.com"}])])])]}
+seg0 = {"replay_id": rid, "session_id": rid, "segment": 0, "trigger": "error", "release": "1.0.0", "user_id": "u1", "events": [
+    {"type": 4, "timestamp": t, "data": {"href": "https://shop.example.com/checkout", "width": 1280, "height": 800}},
+    {"type": 2, "timestamp": t + 1, "data": {"node": doc, "initialOffset": {"top": 0, "left": 0}}},
+    {"type": 3, "timestamp": t + 500, "data": {"source": 5, "id": 6, "text": "*****"}},
+    {"type": 3, "timestamp": t + 1000, "data": {"source": 2, "type": 2, "id": 5, "x": 1, "y": 1}}]}
+seg1 = {"replay_id": rid, "session_id": rid, "segment": 1, "trigger": "error", "user_id": "u1", "events": [
+    {"type": 5, "timestamp": t + 1100, "data": {"tag": "vaka.breadcrumb", "payload": {"category": "http", "data": {"method": "POST", "url": "/api/orders", "status_code": 500}}}},
+    {"type": 5, "timestamp": t + 1200, "data": {"tag": "vaka.error", "payload": {"event_id": eid, "type": "ReplayError", "value": "card declined"}}},
+    {"type": 5, "timestamp": t + 1300, "data": {"tag": "vaka.rage_click", "payload": {"node_id": 5, "count": 4}}}]}
+open(f"{d}/seg0.json.gz", "wb").write(gzip.compress(json.dumps(seg0).encode()))
+open(f"{d}/seg1.json", "w").write(json.dumps(seg1))
+PY
+rsend() { curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/replay?key=$KEY" -H 'content-type: text/plain' --data-binary "@$1"; }
+[ "$(rsend "$RDIR/seg0.json.gz")" = 403 ] || fail "replay accepted while disabled"
+curl -sf "${A[@]}" -X PATCH "$VAKA/api/v1/projects/$SLUG" -d '{"replay_enabled":true}' -o /dev/null && fail "replay_enabled needs an admin" || true
+curl -sf -b "$JAR" -H 'content-type: application/json' -X PATCH "$VAKA/api/v1/projects/$SLUG" -d '{"replay_enabled":true,"replay_retention_days":14}' | j 'd["replay_enabled"]' | grep -qx True || fail "enable replay"
+sleep 1.1 # ingest key cache
+for _ in $(seq 1 70); do c=$(rsend "$RDIR/seg0.json.gz"); [ "$c" = 202 ] && break; sleep 1; done
+[ "$c" = 202 ] || fail "replay segment 0: $c"
+[ "$(rsend "$RDIR/seg1.json")" = 202 ] || fail "replay segment 1"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/replay?key=$KEY" -d '{"replay_id":"../../x","segment":0,"events":[{"type":4,"timestamp":1}]}')" = 400 ] || fail "replay bad id"
+send "{\"items\":[{\"type\":\"error\",\"event_id\":\"$REID\",\"session_id\":\"$RID\",\"exception\":{\"type\":\"ReplayError\",\"value\":\"card declined\"}}]}" >/dev/null || fail "replay error"
+sleep 2.5
+RL=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/replays?has_errors=true")
+[ "$(echo "$RL" | j '[(r["replay_id"], r["segments"], r["clicks"], r["rage_clicks"], r["playable"]) for r in d["replays"]]')" = "[('$RID', 2, 1, 1, True)]" ] || fail "replay list: $RL"
+RISSUE=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/issues?since=1h" | j '[i["short_id"] for i in d["issues"] if i["title"].startswith("ReplayError")][0]')
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/replays?issue=$RISSUE" | j 'len(d["replays"])')" = 1 ] || fail "replay issue filter"
+RG=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/replays/$RID")
+echo "$RG" | j '"\n".join(e["text"] for e in d["action_log"])' > "$RDIR/log.txt"
+grep -q 'click button "Pay now" (button#pay)' "$RDIR/log.txt" || fail "replay log click: $(cat "$RDIR/log.txt")"
+grep -q 'POST /api/orders → 500' "$RDIR/log.txt" || fail "replay log http"
+grep -q "error ReplayError: card declined ($RISSUE)" "$RDIR/log.txt" || fail "replay log error: $(cat "$RDIR/log.txt")"
+RS=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/replays/$RID/snapshot?at=error")
+echo "$RS" | j 'd["html"]' | grep -q '\[email\]' || fail "replay scrub: $RS"
+curl -sf --compressed "${A[@]}" "$VAKA/api/v1/projects/$SLUG/replays/$RID/events" | j 'len(d)' | grep -qx 7 || fail "replay events"
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_fix_context\",\"arguments\":{\"issue\":\"$RISSUE\"}}}" | j 'd["result"]["structuredContent"]["replay"]["replay_id"]' | grep -qx "$RID" || fail "fix context replay"
+RO=$(curl -sf -b "$JAR" -X POST "$VAKA/api/v1/tokens" -H 'content-type: application/json' -d "{\"name\":\"smoke-ro\",\"scope\":\"read\",\"project\":\"$SLUG\"}" | j 'd["token"]')
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $RO" "$VAKA/api/v1/projects/$SLUG/replays/$RID/events")" = 403 ] || fail "replay events need write access"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $RO" "$VAKA/api/v1/projects/$SLUG/replays/$RID")" = 200 ] || fail "replay log readable with read token"
+if [ -n "${ARTIFACT_DIR:-}" ]; then ls "$ARTIFACT_DIR"/replays/*/"$RID"/00001.json.gz >/dev/null || fail "replay file"; fi
 # Event attachments: files uploaded next to an error event, text read inline (scrubbed).
 ATT=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-attachments\",\"platform\":\"node\"}")
 ATT_KEY=$(echo "$ATT" | j 'd["ingest_key"]'); ATT_SLUG=$(echo "$ATT" | j 'd["slug"]')
@@ -814,8 +869,24 @@ AGD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$ATT_SLUG/users/u-att"
 [ "$(echo "$AGD" | j 'd["attachments"]')" = "2" ] || fail "gdpr attachments: $AGD"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/attachments/$AID")" = 404 ] || fail "attachment survived erasure"
 
+# Minidumps: a synthetic Windows x86-64 crash (scripts/fixtures/crashy.dmp) walked with its Breakpad .sym.
+FIX="$(cd "$(dirname "$0")" && pwd)/fixtures"
+curl -sf -H "authorization: Bearer $TOKEN" -X POST "$VAKA/api/v1/projects/$ATT_SLUG/artifacts" -F kind=native -F "file=@$FIX/crashy.sym" >/dev/null || fail "breakpad sym upload"
+MDID=$(curl -sf -X POST "$VAKA/ingest/v1/minidump?key=$ATT_KEY" -F prod=Crashy -F ver=2.0.0 -F channel=beta -F "upload_file_minidump=@$FIX/crashy.dmp" -F "log=@$ALOG;filename=crash.log") || fail "minidump upload"
+python3 -c "import uuid,sys; uuid.UUID(sys.argv[1])" "$MDID" || fail "minidump response: $MDID"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/minidump?key=$ATT_KEY" -F "upload_file_minidump=@$ALOG")" = 400 ] || fail "non-minidump accepted"
+MEV=""
+for _ in $(seq 1 30); do MEV=$(curl -s "${A[@]}" "$VAKA/api/v1/projects/$ATT_SLUG/events/$MDID"); echo "$MEV" | grep -q '"exceptions"' && break; sleep 1; done
+echo "$MEV" | j 'd["exceptions"][0]["type"]' | grep -q EXCEPTION_ACCESS_VIOLATION || fail "minidump event: $MEV"
+[ "$(echo "$MEV" | j 'd["exceptions"][0]["stacktrace"][0]["function"]')" = "write_config" ] || fail "minidump symbols: $MEV"
+[ "$(echo "$MEV" | j 'd["exceptions"][0]["stacktrace"][1]["function"]')" = "main" ] || fail "minidump cfi walk: $MEV"
+[ "$(echo "$MEV" | j 'd["release"]')" = "Crashy@2.0.0" ] || fail "minidump release: $MEV"
+[ "$(echo "$MEV" | j 'sorted(a["kind"] for a in d["attachments"])')" = "['attachment', 'minidump']" ] || fail "minidump attachments: $MEV"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"
 [ "$(echo "$GD" | j 'd["feedback"]')" = "1" ] || fail "gdpr feedback: $GD"
+[ "$(echo "$GD" | j 'd["replays"]')" = "1" ] || fail "gdpr replays: $GD"
+if [ -n "${ARTIFACT_DIR:-}" ]; then ! ls "$ARTIFACT_DIR"/replays/*/"$RID" >/dev/null 2>&1 || fail "replay files left after erasure"; fi
 echo "SMOKE OK"

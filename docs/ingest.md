@@ -230,6 +230,13 @@ batch.
 Files for an error event (logs, config) go to `POST /ingest/v1/attachments` as
 `multipart/form-data` with an `event_id` field and file parts: see [attachments](attachments.md).
 
+## Minidumps
+
+Native crash dumps from Crashpad, Breakpad or Electron's `crashReporter` go to
+`POST /ingest/v1/minidump?key=...` in the Breakpad upload form (`upload_file_minidump` part plus
+annotation fields). Vaka stack-walks them into fatal error events: see
+[attachments](attachments.md#native-crash-minidumps).
+
 ## Privacy guarantees
 
 - Web visitors are counted with a daily rotating salted hash of IP + User-Agent + project; the salt
@@ -240,3 +247,19 @@ Files for an error event (logs, config) go to `POST /ingest/v1/attachments` as
 ## OpenTelemetry
 
 Backend services can send OTLP/HTTP traces and logs instead: see [opentelemetry.md](opentelemetry.md).
+
+## Replay segment
+
+Session replay recordings ([replay.md](replay.md)) go to `POST /ingest/v1/replay` (key in the
+`X-Vaka-Key` header or `?key=`), as JSON or gzipped JSON (detected by its magic bytes, so
+`Content-Encoding` is not needed). The project must have replay enabled, otherwise the answer is
+403. At most 4 MB compressed per request.
+
+```json
+{"replay_id": "<session id>", "session_id": "<session id>", "segment": 0, "trigger": "error",
+ "release": "2.4.0", "environment": "production", "user_id": "u-42",
+ "events": [{"type": 4, "timestamp": 1794564000000, "data": {"href": "https://app.example.com/", "width": 1280, "height": 800}}]}
+```
+
+`events` are rrweb events. Custom events with the tags `vaka.breadcrumb`, `vaka.error`
+(`{event_id, type, value}`), `vaka.rage_click` and `vaka.dead_click` feed the action log.
