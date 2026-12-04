@@ -41,6 +41,8 @@ Without a key and endpoint the SDK stays disabled and every call is a no-op.
 | `flag_properties` | `{}` | Properties sent with every flag evaluation |
 | `distinct_id` | random per process | Id used for sessions, events and flag bucketing |
 | `flush_interval` | `5.0` | Seconds between batches (errors are sent immediately) |
+| `profiles_sample_rate` | `0.0` | Chance that this process runs the sampling profiler ([profiling.md](profiling.md)) |
+| `profile_interval` / `profile_chunk` | `0.01` / `30.0` | Seconds between samples / between sent profiles |
 | `debug` | `False` (or `$VAKA_DEBUG=1`) | Log SDK activity to stderr |
 
 ## API
@@ -205,6 +207,15 @@ Streamed OpenAI chat completions need `stream_options={"include_usage": True}` f
 MCP servers: put `@vaka.ai.mcp_tool()` under FastMCP's `@mcp.tool()` so every call is a
 `tools/call` server span (results with `isError` count as failures), or wrap any request handler in
 `with vaka.ai.mcp_request("resources/read", uri, session_id=...)`.
+
+## Profiling
+
+`vaka.init(profiles_sample_rate=0.1)` starts a daemon thread that samples every thread's Python
+stack 100 times a second (wall-clock time; threads waiting on locks, `selectors` or `queue.get`
+are skipped) and sends a profile every 30 s. With `vaka.otel.setup()`, samples from a thread
+running exactly one root or server span carry its trace id, so Vaka ties them to the transaction
+(one request per thread, as in WSGI servers; asyncio requests share a thread and stay
+unattributed). See [profiling.md](profiling.md).
 
 ## Feature flags
 

@@ -13,6 +13,7 @@ import { addSourceContext, parseStack, type Frame } from './stack';
 import { currentScope, globalScope, withScope, _resetScopes, type Breadcrumb, type Level, type User, type Scope } from './scope';
 import { Transport, type Item } from './transport';
 import { startOtel, vakaLogRecordProcessor, vakaSpanExporter, VakaScopeSpanProcessor } from './otel';
+import { Profiler, VakaProfilerSpanProcessor } from './profiler';
 import {
   installBreadcrumbs,
   installProcessHandlers,
@@ -25,7 +26,7 @@ import {
 
 export type { Frame, Breadcrumb, Level, User, Scope, Item };
 export type { ReqLike } from "./integrations";
-export { parseStack, withScope, currentScope, vakaSpanExporter, vakaLogRecordProcessor, VakaScopeSpanProcessor };
+export { parseStack, withScope, currentScope, vakaSpanExporter, vakaLogRecordProcessor, VakaScopeSpanProcessor, VakaProfilerSpanProcessor };
 export { traceAgent, traceTool, traceLlm, recordUsage, readResponse, instrumentOpenAI, instrumentAnthropic, instrumentMcpServer } from './ai';
 export type { AiOptions, AgentOptions, LlmCall, LlmResult, Usage } from './ai';
 
@@ -90,6 +91,13 @@ export interface Options {
   beforeSend?: (item: Item) => Item | null;
   /** How often queued items are sent (default 2000 ms). Errors go out at once. */
   flushIntervalMs?: number;
+  /**
+   * Chance (0..1) that this process runs the V8 CPU profiler and sends profiles (default 0: off).
+   * Costs a few percent of CPU while on; Vaka's `profile_hotspots` then names the hot functions.
+   */
+  profilesSampleRate?: number;
+  /** How long each CPU profile records before it is sent (default 30000 ms). */
+  profileChunkMs?: number;
   /** Log SDK activity to stderr. */
   debug?: boolean;
 }
@@ -118,6 +126,7 @@ type Resolved = Required<Pick<Options, 'key' | 'endpoint' | 'environment'>> & Op
 let opts: Resolved | undefined;
 let transport: Transport | undefined;
 let otelSdk: NodeSDK | undefined;
+let profiler: Profiler | undefined;
 const processId = randomUUID();
 
 function log(...a: unknown[]) {
@@ -192,6 +201,21 @@ export function init(options: Options = {}): void {
     } catch (e) {
       log('OpenTelemetry setup failed:', String(e));
     }
+  }
+  const pRate = o.profilesSampleRate ?? 0;
+  if (pRate > 0 && Math.random() < pRate) {
+    profiler = new Profiler({
+      endpoint,
+      key,
+      sdk: SDK,
+      release: o.release,
+      environment: o.environment,
+      serviceName: o.serviceName,
+      intervalMs: 10,
+      chunkMs: o.profileChunkMs || 30000,
+      log,
+    });
+    void profiler.start();
   }
   process.once('beforeExit', () => void flush());
   log('initialized', endpoint, o.release || '(no release)', o.environment);
@@ -744,6 +768,11 @@ export async function flush(timeoutMs = 5000): Promise<boolean> {
 
 /** Flush errors and events, then shut down OpenTelemetry (flushing spans and logs). */
 export async function close(timeoutMs = 5000): Promise<boolean> {
+  if (profiler) {
+    const p = profiler;
+    profiler = undefined;
+    await p.stop().catch(() => undefined);
+  }
   const sent = await flush(timeoutMs);
   if (otelSdk) {
     const sdk = otelSdk;
