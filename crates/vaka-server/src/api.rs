@@ -37,6 +37,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/ownership", get(get_ownership).put(put_ownership))
         .route("/api/v1/projects/{p}/ownership/apply", post(apply_ownership))
         .route("/api/v1/projects/{p}/code-mappings", get(get_code_mappings).put(put_code_mappings))
+        .route("/api/v1/projects/{p}/grouping", get(get_grouping).put(put_grouping))
+        .route("/api/v1/projects/{p}/grouping/preview", post(preview_grouping))
+        .route("/api/v1/issues/{id}/merge", post(merge_issues))
+        .route("/api/v1/issues/{id}/fingerprints", get(issue_fingerprints))
+        .route("/api/v1/issues/{id}/unmerge", post(unmerge_issue))
         .route("/api/v1/issues/{id}/fix-context", get(fix_context))
         .route("/api/v1/issues/{id}/precursors", get(issue_precursors))
         .route("/api/v1/projects/{p}/sessions/{session_id}/timeline", get(session_timeline))
@@ -94,6 +99,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/feedback/summary", get(feedback_summary))
         .route("/api/v1/feedback/{id}", get(get_feedback).patch(update_feedback))
         .route("/api/v1/feedback/{id}/attachments/{n}", get(feedback_attachment))
+        .route("/api/v1/projects/{p}/attachments", get(list_attachments))
+        .route("/api/v1/attachments/{id}", get(get_attachment))
+        .route("/api/v1/attachments/{id}/download", get(download_attachment))
         .route("/api/v1/issues/{id}", get(get_issue).patch(update_issue))
         .route("/api/v1/issues/{id}/events", get(issue_events))
         .route("/api/v1/issues/{id}/comments", post(comment_issue))
@@ -133,6 +141,33 @@ async fn get_feedback(State(s): State<AppState>, p: Principal, Path(id): Path<St
 
 async fn update_feedback(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(u): Json<crate::feedback::Update>) -> J {
     Ok(Json(crate::feedback::update(&s, &p, &id, u).await?))
+}
+
+async fn list_attachments(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(mut q): Query<crate::attachments::ListParams>) -> J {
+    q.project = project;
+    Ok(Json(crate::attachments::list(&s, &p, q).await?))
+}
+
+async fn get_attachment(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Query(q): Query<crate::attachments::GetParams>) -> J {
+    Ok(Json(crate::attachments::get(&s, &p, &id, q).await?))
+}
+
+/// Raw bytes, always as a download (never rendered inline: the content is app-supplied).
+async fn download_attachment(State(s): State<AppState>, p: Principal, Path(id): Path<String>) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let (name, ct, bytes) = crate::attachments::download(&s, &p, &id).await?;
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_ ".contains(c) { c } else { '_' }).collect();
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, if ct.starts_with("text/") { "text/plain; charset=utf-8".to_string() } else { "application/octet-stream".to_string() }),
+            (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"")),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600".to_string()),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (axum::http::header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn feedback_attachment(State(s): State<AppState>, p: Principal, Path((id, n)): Path<(String, i64)>) -> Result<axum::response::Response, ApiError> {
@@ -319,6 +354,46 @@ struct OwnershipBody {
 
 async fn put_ownership(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(body): Json<OwnershipBody>) -> J {
     Ok(Json(crate::ownership::set_ownership(&s, &p, &project, &body.rules).await?))
+}
+
+async fn get_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>) -> J {
+    Ok(Json(crate::grouping_rules::get_rules(&s, &p, &project).await?))
+}
+
+async fn put_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(body): Json<OwnershipBody>) -> J {
+    Ok(Json(crate::grouping_rules::set_rules(&s, &p, &project, &body.rules).await?))
+}
+
+#[derive(Deserialize)]
+struct PreviewGroupingBody {
+    event_id: String,
+    rules: Option<String>,
+}
+
+async fn preview_grouping(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Json(b): Json<PreviewGroupingBody>) -> J {
+    Ok(Json(crate::grouping_rules::preview(&s, &p, &project, &b.event_id, b.rules.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct MergeBody {
+    issues: Vec<String>,
+}
+
+async fn merge_issues(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(b): Json<MergeBody>) -> J {
+    Ok(Json(crate::grouping_rules::merge(&s, &p, &id, &b.issues).await?))
+}
+
+async fn issue_fingerprints(State(s): State<AppState>, p: Principal, Path(id): Path<String>) -> J {
+    Ok(Json(crate::grouping_rules::fingerprints(&s, &p, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct UnmergeBody {
+    fingerprint: String,
+}
+
+async fn unmerge_issue(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(b): Json<UnmergeBody>) -> J {
+    Ok(Json(crate::grouping_rules::unmerge(&s, &p, &id, &b.fingerprint).await?))
 }
 
 #[derive(Deserialize)]

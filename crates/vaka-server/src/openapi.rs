@@ -37,6 +37,11 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/releases/compare": {"get": op("Compare two releases", &[p, ("base", "query", true), ("target", "query", true)], None)},
             "/api/v1/projects/{p}/releases/{version}/commits": {"get": op("Commits recorded for a release", &[p, ("version", "path", true)], None), "put": op("Replace a release's commits (for suspect commits)", &[p, ("version", "path", true)], Some("{repository?: url, commits: [{sha, message?, author_name?, author_email?, timestamp?, files?: [path]}]}"))},
             "/api/v1/projects/{p}/ownership": {"get": op("Code ownership rules", &[p], None), "put": op("Replace code ownership rules", &[p], Some("{rules: string}"))},
+            "/api/v1/projects/{p}/grouping": {"get": op("Grouping rules (fingerprint and stack trace rules)", &[p], None), "put": op("Replace grouping rules", &[p], Some("{rules: string}"))},
+            "/api/v1/projects/{p}/grouping/preview": {"post": op("Which issue a stored event would group into under the saved or proposed rules", &[p], Some("{event_id: string, rules?: string}"))},
+            "/api/v1/issues/{id}/merge": {"post": op("Merge other issues into this one", &[id], Some("{issues: string[]}"))},
+            "/api/v1/issues/{id}/fingerprints": {"get": op("Fingerprints that make up an issue and which can be unmerged", &[id], None)},
+            "/api/v1/issues/{id}/unmerge": {"post": op("Split a merged-in fingerprint back into its original issue", &[id], Some("{fingerprint: string}"))},
             "/api/v1/projects/{p}/ownership/apply": {"post": op("Re-apply ownership rules to open issues (all=true: also issues that already have owners)", &[p, ("all", "query", false)], None)},
             "/api/v1/projects/{p}/code-mappings": {"get": op("Code mappings (stack path prefix -> repository path)", &[p], None), "put": op("Replace code mappings", &[p], Some("{mappings: [{stack_root, source_root, repository?, default_branch?}]}"))},
             "/api/v1/issues/{id}/fix-context": {"get": op("Everything needed to fix an issue: in-app frames with source links, breadcrumbs, suspect commits, owners, links, suggested branch and commit trailer", &[id], None)},
@@ -119,6 +124,10 @@ pub fn spec() -> Value {
             "/api/v1/projects/{p}/feedback/summary": {"get": op("Feedback counts by sentiment, topic, release, flag, day, status, platform or source with sample quotes", &[p, ("by", "query", false), ("flag", "query", false), since, ("include_closed", "query", false), ("limit", "query", false)], None)},
             "/api/v1/feedback/{id}": {"get": op("One feedback item (id or short id like WEB-F3) with context", &[id], None), "patch": op("Triage feedback", &[id], Some("{status?, assignee?, sentiment?, topics?, issue?}"))},
             "/api/v1/feedback/{id}/attachments/{n}": {"get": op("Screenshot bytes", &[id, ("n", "path", true)], None)},
+            "/ingest/v1/attachments": {"post": {"summary": "Upload files for an error event (ingest key): multipart/form-data with an `event_id` field (the error's UUID) and file parts (logs, config, small files; 10 MB each, 20 per event).", "security": [], "responses": {"202": {"description": "{event_id, attachments: [{id, name, size, content_type}]}"}, "413": {"description": "file too large"}, "429": {"description": "over the hourly attachment budget"}}}},
+            "/api/v1/projects/{p}/attachments": {"get": op("List event attachments and minidumps (newest first)", &[p, ("event_id", "query", false), ("issue", "query", false), ("kind", "query", false), ("limit", "query", false)], None)},
+            "/api/v1/attachments/{id}": {"get": op("Attachment metadata, with text content inline (head or tail)", &[id, ("max_bytes", "query", false), ("part", "query", false)], None)},
+            "/api/v1/attachments/{id}/download": {"get": op("Attachment bytes (as a download)", &[id], None)},
         }
     })
 }

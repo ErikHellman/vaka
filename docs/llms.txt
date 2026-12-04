@@ -45,6 +45,10 @@ For "what changed" questions use `release_health`, `compare_releases` and `expla
 User feedback: `feedback_summary` (by sentiment, topic, release or flag) → `list_feedback` →
 `get_feedback` (screenshots as images); `update_feedback` to triage or link an issue. `get_issue`
 and `get_fix_context` include feedback about that crash.
+Event attachments (log tails, config files the app uploaded with a crash): `get_event` / `get_issue`
+list them; `get_attachment` returns a text file's tail inline.
+Bad grouping: `preview_grouping` → `set_grouping_rules` (fingerprint and in-app stack rules) for
+new events, `merge_issues` for existing ones; `unmerge_issue` undoes a merge.
 Source links need either `set-commits` (repository) or `set_code_mappings`; owners come from
 `set_ownership_rules`.
 
@@ -86,6 +90,7 @@ autocapture, with linked issues). Outbound links, downloads and form submits are
 - [REST API]({{ENDPOINT}}/docs/api.md) and [OpenAPI]({{ENDPOINT}}/api/v1/openapi.json)
 - [Ingest protocol (write your own SDK)]({{ENDPOINT}}/docs/ingest.md)
 - [CLI: debug file uploads]({{ENDPOINT}}/docs/cli.md)
+- [Issue grouping: fingerprint rules, stack trace rules, merge and unmerge]({{ENDPOINT}}/docs/grouping.md)
 - [Alerts: webhooks, Slack, email, SMS (46elks, Twilio, Sinch), daily digests]({{ENDPOINT}}/docs/alerts.md)
 - [Real-time: polling, the live SSE stream of new errors/events/spans, webhooks]({{ENDPOINT}}/docs/realtime.md)
 - [Grafana: the Vaka data source plugin (query types, alerting, live), Infinity datasource, ClickHouse datasource]({{ENDPOINT}}/docs/grafana.md)
