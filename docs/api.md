@@ -284,7 +284,7 @@ collapse consecutive repeats; `(end)` marks where the visit ended.
 Anonymous web visitors get a new visitor id every day, so web retention beyond the first day only
 says something about identified users (`identity=user`).
 
-## Annotations and tracking plan
+## Annotations, tracking plan and lookup tables
 
 See [governance](governance.md).
 
@@ -297,7 +297,13 @@ See [governance](governance.md).
 | `PUT /projects/{p}/tracking-plan` | `{events: [{event, description?, owner?, status?, properties?}], remove?: [event], replace?: bool}` (write scope) |
 | `GET /projects/{p}/tracking-plan/violations` | Plan vs. arrivals since `since` (default 7d) |
 
-Timeseries responses and `/anomalies` include `annotations` for their window.
+| `GET /projects/{p}/lookup-tables` | Lookup tables with key, columns and row counts |
+| `GET /projects/{p}/lookup-tables/{name}` | One table with `sample` rows |
+| `PUT /projects/{p}/lookup-tables/{name}` | Raw CSV body with `?key=prop:plan_id`, or JSON `{key, csv}` (write scope). First column = key |
+| `DELETE /projects/{p}/lookup-tables/{name}` | Delete a table |
+
+Timeseries responses and `/anomalies` include `annotations` for their window. Any analytics
+dimension (breakdown, `group_by`, funnel `breakdown`, `filter`) can be `lookup:<table>.<column>`.
 
 ## Debug files
 

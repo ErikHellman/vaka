@@ -1,4 +1,4 @@
-# Data governance: tracking plan and annotations
+# Data governance: tracking plan, annotations and lookup tables
 
 Two small tools keep analytics trustworthy when agents (and people) read it later: a **tracking
 plan** says which events should arrive and what they mean, and **annotations** record what
@@ -67,3 +67,35 @@ a dip sees "Release 2.4.0 first seen" or "Pricing page redesign" next to it.
 | `DELETE /projects/{p}/annotations/{id}` | Delete a manual annotation |
 
 MCP: `create_annotation`, `list_annotations`, `delete_annotation`.
+
+## Lookup tables
+
+A lookup table maps the values of one dimension to extra attributes, so events that only carry an
+id can be analyzed by what the id means: plan ids to tier and price, product SKUs to category,
+customer ids to segment. Upload a CSV whose header names the columns and whose first column holds
+the keys, and say which dimension the keys match (`prop:<name>`, `user_id`, `country`, `path`, ...):
+
+```sh
+curl -X PUT "{{ENDPOINT}}/api/v1/projects/web/lookup-tables/plans?key=prop:plan_id" \
+  -H "Authorization: Bearer $VAKA_TOKEN" -H 'content-type: text/csv' --data-binary @plans.csv
+# plans.csv
+# plan_id,tier,price
+# p_1,pro,10
+# p_2,free,0
+```
+
+Then use `lookup:plans.tier` anywhere a dimension goes: `analytics_breakdown` (`dimension`),
+`analytics_timeseries` (`group_by`), funnel `breakdown`, and analytics `filters`
+(`{"lookup:plans.tier": "pro"}`). Keys without a row map to an empty value. Tables are applied at
+query time, so replacing one changes past results too.
+
+Limits: 5000 rows, 20 value columns, 1 MiB of CSV, about 100 KiB per column, 50 tables per project.
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/lookup-tables` | Tables with key, columns, row count and the `lookup:` dimensions they provide |
+| `GET /projects/{p}/lookup-tables/{name}` | Key, columns and `sample` rows (`limit`) |
+| `PUT /projects/{p}/lookup-tables/{name}` | Raw CSV body with `?key=<dimension>`, or JSON `{key, csv}` (write scope) |
+| `DELETE /projects/{p}/lookup-tables/{name}` | Delete a table |
+
+MCP: `set_lookup_table`, `list_lookup_tables`, `get_lookup_table`, `delete_lookup_table`.

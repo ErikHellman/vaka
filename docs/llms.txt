@@ -76,7 +76,9 @@ people (power users, churn risks), save it with `create_cohort` and pass `{"coho
 filter to any analytics tool, or `breakdown: "cohort:<name>"` to a funnel.
 Record deploys, campaigns and outages with `create_annotation`; timeseries and anomaly tools return
 annotations (and release first-seen times) in their window. Check instrumentation against the
-tracking plan with `tracking_plan_violations` (`get_tracking_plan`, `set_tracking_plan`).
+tracking plan with `tracking_plan_violations` (`get_tracking_plan`, `set_tracking_plan`). To analyze
+ids by what they mean (plan id -> tier), upload a CSV with `set_lookup_table` and use the dimension
+`lookup:<table>.<column>` in breakdowns, group_by, funnels and filters.
 
 ## Docs
 
@@ -93,7 +95,7 @@ tracking plan with `tracking_plan_violations` (`get_tracking_plan`, `set_trackin
 - [Performance tracing: spans, Web Vitals, app start]({{ENDPOINT}}/docs/performance.md)
 - [Feature flags and experiments]({{ENDPOINT}}/docs/flags.md)
 - [Anomaly detection and scheduled digests]({{ENDPOINT}}/docs/anomalies.md)
-- [Data governance: tracking plan and annotations]({{ENDPOINT}}/docs/governance.md)
+- [Data governance: tracking plan, annotations, lookup tables]({{ENDPOINT}}/docs/governance.md)
 - [OpenTelemetry: OTLP traces and logs from any backend]({{ENDPOINT}}/docs/opentelemetry.md)
 - [Privacy, retention, user deletion]({{ENDPOINT}}/docs/privacy.md)
 - [Self-hosting: Docker Compose, configuration, backups]({{ENDPOINT}}/docs/self-hosting.md)

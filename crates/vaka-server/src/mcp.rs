@@ -677,6 +677,11 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "tracking_plan_violations" => {
             crate::tracking_plan::violations(state, p, &req(&a, "project")?, crate::tracking_plan::ViolationParams { since: s(&a, "since"), limit: i(&a, "limit") }).await?
         }
+        // Lookup tables.
+        "set_lookup_table" => crate::lookups::set_table(state, p, &req(&a, "project")?, &req(&a, "name")?, &req(&a, "key")?, &req(&a, "csv")?).await?,
+        "list_lookup_tables" => crate::lookups::list_tables(state, p, &req(&a, "project")?).await?,
+        "get_lookup_table" => crate::lookups::get_table(state, p, &req(&a, "project")?, &req(&a, "name")?, i(&a, "limit")).await?,
+        "delete_lookup_table" => crate::lookups::delete_table(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
         _ => return Err(ToolError::Unknown),
     })
 }
@@ -872,7 +877,7 @@ pub fn tools() -> Vec<Value> {
                 ("until", until()),
                 ("interval", interval_prop()),
                 ("fill", fill_prop()),
-                ("group_by", prop("string", "Optional dimension (country, path, release, prop:<name>, ...): one series per top value")),
+                ("group_by", prop("string", "Optional dimension (country, path, release, prop:<name>, lookup:<table>.<column>, ...): one series per top value")),
                 ("limit", prop("integer", "Groups to return with group_by (default 10, max 50)")),
                 ("type", prop("string", "pageview, screen_view or custom")),
                 ("filters", filters()),
@@ -1158,7 +1163,7 @@ pub fn tools() -> Vec<Value> {
                 ("project", project()),
                 ("steps", json!({"type": "array", "minItems": 2, "maxItems": 10, "description": "Ordered steps. Each is an event name (\"signup\"), a string \"pageview|path:/pricing\", or {\"event\": \"pageview\", \"filters\": {\"path\": \"/pricing\"}}. Event names come from list_event_names.", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"event": {"type": "string"}, "filters": {"type": "object", "additionalProperties": {"type": "string"}}}, "required": ["event"]}]}})),
                 ("window", prop("string", "Max time from first to last step: 30m, 1h, 1d (default), 7d")),
-                ("breakdown", prop("string", "Optional dimension to split by, e.g. country, utm_source, os, prop:plan, or cohort:<name> (in vs not in a saved cohort)")),
+                ("breakdown", prop("string", "Optional dimension to split by, e.g. country, utm_source, os, prop:plan, lookup:<table>.<column>, or cohort:<name> (in vs not in a saved cohort)")),
                 ("identity", prop("string", "visitor (default), user (identified only) or auto")),
                 ("since", since()),
                 ("until", until()),
@@ -1716,5 +1721,30 @@ and up to 3 sample quotes (negative first). Use by=release or by=flag to see whe
             true,
             false,
         ),
+        tool(
+            "set_lookup_table",
+            "Set lookup table",
+            "Upload (or replace) a CSV that maps a dimension's values to attributes, e.g. plan ids to tier and price. The first CSV column is the key, the header names the columns. Then break down, group or filter by `lookup:<name>.<column>` in analytics tools and funnels. Up to 5000 rows and 20 columns. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("name", prop("string", "Table name (letters, digits, _ or -), e.g. plans")),
+                ("key", prop("string", "Dimension whose value is looked up: prop:<name>, user_id, country, path, ...")),
+                ("csv", prop("string", "CSV text with a header row; the first column holds the keys")),
+            ],
+            &["project", "name", "key", "csv"],
+            false,
+            false,
+        ),
+        tool("list_lookup_tables", "List lookup tables", "Lookup tables with their key, columns, row counts and the `lookup:` dimensions they provide.", vec![("project", project())], &["project"], true, false),
+        tool(
+            "get_lookup_table",
+            "Get lookup table",
+            "One lookup table's key, columns and sample rows.",
+            vec![("project", project()), ("name", prop("string", "Table name")), ("limit", prop("integer", "Max sample rows (default 20)"))],
+            &["project", "name"],
+            true,
+            false,
+        ),
+        tool("delete_lookup_table", "Delete lookup table", "Delete a lookup table. Needs a write token.", vec![("project", project()), ("name", prop("string", "Table name"))], &["project", "name"], false, true),
     ]
 }

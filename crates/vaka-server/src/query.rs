@@ -727,7 +727,7 @@ pub fn dimension_expr(d: &str) -> Option<String> {
 pub const DIMENSIONS: &[&str] = &[
     "path", "url", "hostname", "referrer", "referrer_url", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "country", "device", "device_model", "browser", "browser_version", "os", "os_version", "app_version", "release", "environment",
-    "platform", "event", "type", "screen", "prop:<name>", "cohort (filter only: saved cohort name, `!name` to exclude)",
+    "platform", "event", "type", "screen", "prop:<name>", "lookup:<table>.<column>", "cohort (filter only: saved cohort name, `!name` to exclude)",
 ];
 
 pub(crate) struct Where {
@@ -765,6 +765,14 @@ pub(crate) async fn analytics_where(state: &AppState, project_id: &str, a: &Anal
             continue;
         }
         let name = *FILTER_NAMES.get(i).ok_or_else(|| ApiError::bad("at most 8 filters"))?;
+        if dim.starts_with("lookup:") {
+            let (expr, ps) = crate::lookups::lookup_expr(state, project_id, dim, crate::lookups::SLOTS_FILTER[i]).await?;
+            let (cond, value) = expr_cond(&expr, val, name);
+            conds.push(cond);
+            params.extend(ps);
+            params.push((name, value));
+            continue;
+        }
         let (cond, value) = filter_cond(dim, val, name)?;
         conds.push(cond);
         params.push((name, value));
@@ -776,13 +784,18 @@ pub(crate) async fn analytics_where(state: &AppState, project_id: &str, a: &Anal
 /// contains (case-insensitive), `!` means not equal.
 pub(crate) fn filter_cond(dim: &str, val: &str, name: &str) -> QResult<(String, String)> {
     let expr = dimension_expr(dim).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dim}`; valid: {}", DIMENSIONS.join(", "))))?;
-    Ok(if let Some(v) = val.strip_prefix('~') {
+    Ok(expr_cond(&expr, val, name))
+}
+
+/// A filter condition on any SQL expression (see `filter_cond`).
+pub(crate) fn expr_cond(expr: &str, val: &str, name: &str) -> (String, String) {
+    if let Some(v) = val.strip_prefix('~') {
         (format!("positionCaseInsensitive({expr}, {{{name}:String}}) > 0"), v.to_string())
     } else if let Some(v) = val.strip_prefix('!') {
         (format!("{expr} != {{{name}:String}}"), v.to_string())
     } else {
         (format!("{expr} = {{{name}:String}}"), val.to_string())
-    })
+    }
 }
 
 const METRICS: &str = "uniq(visitor_id) AS visitors, countIf(type = 'pageview') AS pageviews, countIf(type = 'screen_view') AS screen_views, \
@@ -822,8 +835,9 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
         .await?;
     out["series"] = json!(if opts.fill { ts::fill(rows, &b, w.since, w.until, &empty) } else { rows });
     if let Some(dim) = opts.group_by.as_deref().filter(|d| !d.is_empty()) {
-        let expr = dimension_expr(dim).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dim}`; valid: {}", DIMENSIONS.join(", "))))?;
+        let (expr, lk) = crate::lookups::dim_expr(state, &project.id, dim, crate::lookups::SLOT_GROUP).await?;
         let mut ps = w.params.clone();
+        ps.extend(lk);
         ps.push(("glim", opts.limit.unwrap_or(10).clamp(1, 50).to_string()));
         let rows = state
             .ch
@@ -849,8 +863,9 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
 
 pub async fn analytics_breakdown(state: &AppState, p: &Principal, a: AnalyticsParams, dimension: &str, limit: Option<i64>) -> QResult<Value> {
     let project = project_for(state, p, &a.project).await?;
-    let expr = dimension_expr(dimension).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dimension}`; valid: {}", DIMENSIONS.join(", "))))?;
+    let (expr, lk) = crate::lookups::dim_expr(state, &project.id, dimension, crate::lookups::SLOT_BREAKDOWN).await?;
     let mut w = analytics_where(state, &project.id, &a).await?;
+    w.params.extend(lk);
     w.params.push(("lim", limit.unwrap_or(10).clamp(1, 1000).to_string()));
     let rows = state
         .ch

@@ -20,6 +20,7 @@ mod grouping;
 mod ingest;
 mod insights;
 mod live;
+mod lookups;
 mod maintenance;
 mod mcp;
 mod migrate_db;

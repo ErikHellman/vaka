@@ -672,6 +672,30 @@ MA=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":32,\
 curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/annotations/$AN_ID" >/dev/null || fail "delete annotation"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/annotations/$AN_ID")" = 404 ] || fail "delete annotation twice"
 
+# Lookup tables: CSV keyed by a property, used as a breakdown, group_by, filter and funnel breakdown.
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d '{"items":[
+ {"type":"event","name":"lk_buy","anon_id":"l1","user_id":"l-1","props":{"plan_id":"p1"}},
+ {"type":"event","name":"lk_buy","anon_id":"l2","user_id":"l-2","props":{"plan_id":"p2"}},
+ {"type":"event","name":"lk_buy","anon_id":"l3","user_id":"l-3","props":{"plan_id":"p3"}},
+ {"type":"event","name":"lk_buy","anon_id":"l4","user_id":"l-4","props":{"plan_id":"p9"}},
+ {"type":"event","name":"lk_done","anon_id":"l1","user_id":"l-1"}]}' >/dev/null || fail "lookup ingest"
+sleep 2
+LT=$(curl -sf -H "authorization: Bearer $TOKEN" -H 'content-type: text/csv' -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/plans?key=prop:plan_id" --data-binary $'plan_id,tier,price\np1,pro,10\np2,"pro",12\np3,free,0\n') || fail "upload lookup table"
+[ "$(echo "$LT" | j '(d["rows"], d["columns"])')" = "(3, ['tier', 'price'])" ] || fail "lookup table: $LT"
+curl -s -H "authorization: Bearer $TOKEN" -H 'content-type: text/csv' -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/bad?key=prop:x" --data-binary $'id,a\n1\n' | grep -q 'fields' || fail "lookup csv validation"
+LB=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/breakdown?dimension=lookup:plans.tier&since=1h&filter=event:lk_buy")
+[ "$(echo "$LB" | j 'sorted((r["value"], r["events"]) for r in d["rows"])')" = "[('', 1), ('free', 1), ('pro', 2)]" ] || fail "lookup breakdown: $LB"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/summary?since=1h&filter=lookup:plans.tier:pro" | j 'd["totals"]["events"]')" = "2" ] || fail "lookup filter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/timeseries?since=1h&group_by=lookup:plans.price&filter=event:lk_buy" | j 'sorted(g["key"] for g in d["groups"])')" = "['', '0', '10', '12']" ] || fail "lookup group_by"
+LF=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/funnel?since=1h&identity=user&step=lk_buy&step=lk_done&breakdown=lookup:plans.tier")
+[ "$(echo "$LF" | j 'sorted((r["value"], [s["count"] for s in r["steps"]]) for r in d["breakdown"]["rows"])')" = "[('(none)', [1, 0]), ('free', [1, 0]), ('pro', [2, 1])]" ] || fail "lookup funnel breakdown: $LF"
+curl -s "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/breakdown?dimension=lookup:plans.nope&since=1h" | grep -q 'has no column' || fail "lookup unknown column"
+ML=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"tools/call\",\"params\":{\"name\":\"set_lookup_table\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"name\":\"users\",\"key\":\"user_id\",\"csv\":\"user,segment\\nl-1,vip\\n\"}}}")
+[ "$(echo "$ML" | j 'd["result"]["structuredContent"]["rows"]')" = "1" ] || fail "mcp set_lookup_table: $ML"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables" | j '[t["name"] for t in d["lookup_tables"]]')" = "['plans', 'users']" ] || fail "list lookup tables"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/plans" | j 'd["sample"][0] == {"key": "p1", "tier": "pro", "price": "10"}')" = "True" ] || fail "get lookup table"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/users" >/dev/null || fail "delete lookup table"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"

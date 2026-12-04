@@ -148,7 +148,14 @@ pub async fn funnel(state: &AppState, p: &Principal, f: FunnelParams) -> QResult
             params.push("cbout", format!("not in {name}"));
             Some(format!("if({}, {{cbin:String}}, {{cbout:String}})", c.condition(false)))
         }
-        Some(d) => Some(crate::query::dimension_expr(d).ok_or_else(|| ApiError::bad(format!("unknown breakdown dimension `{d}` (or cohort:<name>)")))?),
+        Some(d) if d.starts_with("lookup:") => {
+            let (expr, lk) = crate::lookups::lookup_expr(state, &project.id, d, crate::lookups::SLOT_FUNNEL).await?;
+            for (k, v) in lk {
+                params.push(k, v);
+            }
+            Some(expr)
+        }
+        Some(d) => Some(crate::query::dimension_expr(d).ok_or_else(|| ApiError::bad(format!("unknown breakdown dimension `{d}` (or cohort:<name>, lookup:<table>.<column>)")))?),
         None => None,
     };
     // Breakdown value = the person's first non-empty value of the dimension among matching events.

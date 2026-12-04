@@ -21,6 +21,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("../migrations/010_feedback.sql")),
     (11, include_str!("../migrations/011_monitors.sql")),
     (21, include_str!("../migrations/021_annotations_tracking_plan.sql")),
+    (22, include_str!("../migrations/022_lookup_tables.sql")),
 ];
 
 pub async fn connect(url: &str) -> anyhow::Result<Pool> {
