@@ -23,6 +23,9 @@ pub enum Work {
     Session(SessionRow),
     Event(Box<EventRow>),
     Span(Box<SpanRow>),
+    /// Profile property operations from one `user` or `group` item.
+    Profile(Vec<crate::people::ProfileOpRow>),
+    Identity(crate::people::IdentityRow),
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -103,6 +106,7 @@ pub struct EventRow {
     pub session_id: String,
     pub props: BTreeMap<String, String>,
     pub flags: BTreeMap<String, String>,
+    pub groups: BTreeMap<String, String>,
     pub retention_days: u16,
 }
 
@@ -161,6 +165,7 @@ pub fn spawn(state: AppState, mut rx: mpsc::Receiver<Work>) {
         let mut sessions: Vec<SessionRow> = Vec::new();
         let mut events: Vec<EventRow> = Vec::new();
         let mut spans: Vec<SpanRow> = Vec::new();
+        let mut people = crate::people::Pending::default();
         let mut tick = tokio::time::interval(Duration::from_millis(1000));
         // Flush in the background (at most 2 inserts in flight) so processing never waits on ClickHouse.
         let inflight = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
@@ -193,14 +198,23 @@ pub fn spawn(state: AppState, mut rx: mpsc::Receiver<Work>) {
                         Work::Session(s) => sessions.push(s),
                         Work::Event(e) => events.push(*e),
                         Work::Span(sp) => spans.push(*sp),
+                        Work::Profile(rows) => people.ops.extend(rows),
+                        Work::Identity(row) => people.identities.push(row),
+                    }
+                    if people.len() >= 5000 {
+                        people.spawn_flush(&state);
                     }
                     if errors.len() + sessions.len() + events.len() + spans.len() >= 5000 {
                         spawn_flush(&state, &mut errors, &mut sessions, &mut events, &mut spans, inflight.clone()).await;
                     }
                 }
-                _ = tick.tick() => spawn_flush(&state, &mut errors, &mut sessions, &mut events, &mut spans, inflight.clone()).await,
+                _ = tick.tick() => {
+                    people.spawn_flush(&state);
+                    spawn_flush(&state, &mut errors, &mut sessions, &mut events, &mut spans, inflight.clone()).await
+                }
             }
         }
+        std::mem::take(&mut people).flush(&state).await;
         flush(&state, &mut errors, &mut sessions, &mut events, &mut spans).await;
         let _ = inflight.acquire_many(2).await;
     });

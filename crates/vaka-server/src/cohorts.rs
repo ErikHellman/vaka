@@ -77,10 +77,7 @@ impl CohortDef {
         if self.criteria.len() > MAX_CRITERIA || self.properties.len() > MAX_PROPERTIES {
             return Err(ApiError::bad(format!("at most {MAX_CRITERIA} criteria and {MAX_PROPERTIES} property filters")));
         }
-        match self.identity.as_deref().unwrap_or("auto") {
-            "user" | "visitor" | "auto" => {}
-            other => return Err(ApiError::bad(format!("identity must be user, visitor or auto, not `{other}`"))),
-        }
+        crate::people::valid_identity(self.identity.as_deref())?;
         parse_secs(self.within.as_deref().unwrap_or("30d"))?;
         for c in &mut self.criteria {
             if let Some(step) = c.step.take().filter(|s| !s.trim().is_empty()) {
@@ -113,12 +110,9 @@ impl CohortDef {
         Ok(self)
     }
 
-    pub fn actor(&self) -> (&'static str, &'static str) {
-        match self.identity.as_deref().unwrap_or("auto") {
-            "user" => ("user_id", "user_id != ''"),
-            "visitor" => ("visitor_id", "1"),
-            _ => ("if(user_id != '', user_id, visitor_id)", "1"),
-        }
+    /// Actor expression and row condition; `pparam` names the project id parameter.
+    pub fn actor(&self, pparam: &str) -> QResult<(String, String)> {
+        crate::people::actor(self.identity.as_deref(), "auto", pparam)
     }
 }
 
@@ -139,7 +133,7 @@ pub struct CohortSql {
     /// `SELECT actor, last_seen, n_events FROM events ... GROUP BY actor HAVING ...`
     pub members: String,
     /// The actor expression on the `events` table for this cohort's identity.
-    pub actor: &'static str,
+    pub actor: String,
     pub params: Vec<(&'static str, String)>,
 }
 
@@ -153,7 +147,6 @@ impl CohortSql {
 /// Build the membership query for a definition.
 pub fn cohort_sql(project_id: &str, def: &CohortDef, pool: &'static [&'static str]) -> QResult<CohortSql> {
     let mut b = Binder { names: pool.iter(), params: Vec::new() };
-    let (actor, actor_ok) = def.actor();
     let default_within = parse_secs(def.within.as_deref().unwrap_or("30d"))?;
     let mut max_within = default_within;
     let mut having = Vec::new();
@@ -183,6 +176,7 @@ pub fn cohort_sql(project_id: &str, def: &CohortDef, pool: &'static [&'static st
     }
     let p = b.bind(project_id.to_string())?;
     let mw = b.bind(max_within.to_string())?;
+    let (actor, actor_ok) = def.actor(p)?;
     let members = format!(
         "SELECT {actor} AS actor, max(timestamp) AS last_seen, count() AS n_events FROM events \
          WHERE project_id = {{{p}:String}} AND timestamp >= now64(3) - toIntervalSecond({{{mw}:UInt32}}) AND {actor_ok} \
@@ -350,13 +344,8 @@ pub struct EngagementParams {
     pub period: Option<String>,
 }
 
-fn actor_for(identity: Option<&str>) -> QResult<(&'static str, &'static str)> {
-    Ok(match identity.unwrap_or("auto") {
-        "visitor" => ("visitor_id", "1"),
-        "user" => ("user_id", "user_id != ''"),
-        "auto" => ("if(user_id != '', user_id, visitor_id)", "1"),
-        other => return Err(ApiError::bad(format!("identity must be visitor, user or auto, not `{other}`"))),
-    })
+fn actor_for(identity: Option<&str>) -> QResult<(String, String)> {
+    crate::people::actor(identity, "auto", "p")
 }
 
 /// Static names for the optional event step.

@@ -30,6 +30,7 @@ mod openapi;
 mod otel;
 mod otp;
 mod ownership;
+mod people;
 mod perf;
 mod processor;
 mod product;

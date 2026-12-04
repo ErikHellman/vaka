@@ -305,6 +305,34 @@ CREATE TABLE IF NOT EXISTS monitor_checks (
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, monitor_id, timestamp)
 TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+ALTER TABLE events ADD COLUMN IF NOT EXISTS groups Map(String, String);
+
+CREATE TABLE IF NOT EXISTS profile_ops (
+    project_id LowCardinality(String),
+    kind LowCardinality(String),
+    entity_id String,
+    key String,
+    op LowCardinality(String),
+    value String,
+    num Float64,
+    timestamp DateTime64(3, 'UTC'),
+    retention_days UInt16
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, kind, entity_id, key, timestamp)
+TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+CREATE TABLE IF NOT EXISTS identities (
+    project_id LowCardinality(String),
+    visitor_id String,
+    user_id String,
+    timestamp DateTime64(3, 'UTC'),
+    retention_days UInt16
+) ENGINE = ReplacingMergeTree(timestamp)
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, visitor_id, user_id)
+TTL toDateTime(timestamp) + toIntervalDay(retention_days);
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and

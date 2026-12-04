@@ -90,6 +90,9 @@ pub async fn erase_user(state: &AppState, project_id: &str, user_id: &str, actor
     for table in ["spans", "logs"] {
         state.ch.execute_with(&format!("DELETE FROM {table} WHERE project_id = {{p:String}} AND user_id = {{u:String}}"), &params).await?;
     }
+    // Profile, identity links and the anonymous events merged into this user.
+    let merged = crate::people::erase_user(state, project_id, user_id).await?;
+    counts[1] += merged;
     // Feedback is matched by user id, and by contact email when the id is an email address.
     let feedback = crate::feedback::erase_user(state, project_id, user_id).await?;
     crate::auth::audit(state, actor, "erase_user", project_id, &format!("user_id={user_id} errors={} events={} sessions={} feedback={feedback}", counts[0], counts[1], counts[2])).await;

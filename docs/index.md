@@ -42,6 +42,6 @@ an agent "what broke in yesterday's release and why?" and let it fix the bug.
 
 - [REST API](api.md) · [MCP tools](mcp.md) · [Ingest protocol](ingest.md)
 - [CLI](cli.md) · [Alerts](alerts.md) · [Privacy and data retention](privacy.md)
-- [Performance](performance.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Monitoring](monitoring.md) · [OpenTelemetry](opentelemetry.md)
+- [Performance](performance.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [User profiles and groups](people.md) · [Monitoring](monitoring.md) · [OpenTelemetry](opentelemetry.md)
 
 Vaka is open source under MIT or Apache-2.0: https://github.com/ErikHellman/vaka

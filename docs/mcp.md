@@ -77,7 +77,10 @@ Read (everything a read token can call):
 | `list_goals` | Saved goals with conversions, conversion rate and revenue |
 | `realtime_visitors` | Traffic in the last few minutes: visitors, top pages, referrers, errors |
 | `release_adoption` | Share of sessions and users per release over time |
-| `list_identified_users` | Users the app identified, with activity and error counts |
+| `list_identified_users` | Users the app identified, with activity, error counts and profile properties; filter by property ([people](people.md)) |
+| `get_user` | One user's profile properties, activity (including merged anonymous events), errors and groups |
+| `list_groups` | Group types in use, or groups (accounts) of a type with activity and properties |
+| `get_group` | One group: properties, activity, daily trend and top users |
 | `detect_anomalies` | What is unusual: errors, issues, crash rate, traffic, events, latency and Web Vitals vs the same window in earlier weeks, with a next tool for each |
 | `preview_digest` | The digest a digest rule would send now, with narrative and text |
 | `list_flags` / `get_flag` | Feature flags; one flag with exposure per variant |

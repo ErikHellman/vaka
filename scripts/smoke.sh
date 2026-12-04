@@ -629,6 +629,53 @@ sleep 2
 CTRY=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GEO_SLUG/analytics/breakdown?dimension=country&since=1h")
 [ "$(echo "$CTRY" | j 'sorted(r["value"] for r in d["rows"])')" = "['SE', 'US']" ] || fail "country lookup: $CTRY"
 
+# User profiles, identity merge and groups (own project; android, so install ids are stable)
+PPROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-profiles\",\"platform\":\"android\"}")
+PKEY=$(echo "$PPROJ" | j 'd["ingest_key"]'); PSLUG=$(echo "$PPROJ" | j 'd["slug"]')
+psend() { curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $PKEY" -H 'content-type: application/json' -d "$1" >/dev/null; }
+T1=$(date +%s)
+# d1 opens the app anonymously, then identifies as alice and buys; bob and carol are identified throughout.
+psend "{\"items\":[
+ {\"type\":\"event\",\"name\":\"app_open\",\"anon_id\":\"d1\",\"timestamp\":$((T1-50))},
+ {\"type\":\"identify\",\"anon_id\":\"d1\",\"user_id\":\"alice\"},
+ {\"type\":\"event\",\"name\":\"purchase\",\"anon_id\":\"d1\",\"user_id\":\"alice\",\"groups\":{\"company\":\"acme\"},\"timestamp\":$((T1-10))},
+ {\"type\":\"event\",\"name\":\"app_open\",\"anon_id\":\"d2\",\"user_id\":\"bob\",\"groups\":{\"company\":\"globex\"},\"timestamp\":$((T1-40))},
+ {\"type\":\"event\",\"name\":\"app_open\",\"anon_id\":\"d3\",\"user_id\":\"carol\",\"groups\":{\"company\":\"acme\"},\"timestamp\":$((T1-30))},
+ {\"type\":\"event\",\"name\":\"purchase\",\"anon_id\":\"d3\",\"user_id\":\"carol\",\"groups\":{\"company\":\"acme\"},\"timestamp\":$((T1-20))},
+ {\"type\":\"user\",\"user_id\":\"alice\",\"set\":{\"plan\":\"pro\"},\"set_once\":{\"first_plan\":\"free\"},\"increment\":{\"logins\":2}},
+ {\"type\":\"user\",\"user_id\":\"bob\",\"properties\":{\"plan\":\"free\"}},
+ {\"type\":\"group\",\"group_type\":\"company\",\"group_id\":\"acme\",\"set\":{\"tier\":\"gold\",\"seats\":12}},
+ {\"type\":\"group\",\"group_type\":\"company\",\"group_id\":\"globex\",\"set\":{\"tier\":\"silver\"}}]}" || fail "profile items"
+curl -sf -X POST "$VAKA/ingest/v1/users" -H "x-vaka-key: $PKEY" -H 'content-type: application/json' \
+  -d '{"user_id":"alice","set_once":{"first_plan":"pro"},"increment":{"logins":3}}' | j 'd["accepted"]' | grep -qx 1 || fail "users endpoint"
+curl -s -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $PKEY" -H 'content-type: application/json' -d '{"items":[{"type":"group","group_type":"bad type","group_id":"x","set":{"a":1}}]}' | grep -q 'group_type must be' || fail "group validation"
+sleep 2.5
+PU=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/users/alice?since=1h")
+[ "$(echo "$PU" | j '(d["properties"], d["activity"]["anonymous_events_merged"], [g["group_id"] for g in d["groups"]])')" = "({'first_plan': 'free', 'logins': 5, 'plan': 'pro'}, 1, ['acme'])" ] || fail "get user: $PU"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/users?since=1h&property=plan:pro" | j '[u["user_id"] for u in d["users"]]')" = "['alice']" ] || fail "users by property"
+PF="$VAKA/api/v1/projects/$PSLUG/analytics/funnel?since=1h&step=app_open&step=purchase"
+[ "$(curl -sf "${A[@]}" "$PF&identity=auto" | j '[s["count"] for s in d["steps"]]')" = "[3, 2]" ] || fail "merged funnel"
+[ "$(curl -sf "${A[@]}" "$PF&identity=user" | j '[s["count"] for s in d["steps"]]')" = "[2, 1]" ] || fail "user funnel"
+[ "$(curl -sf "${A[@]}" "$PF&identity=group:company" | j '[s["count"] for s in d["steps"]]')" = "[2, 1]" ] || fail "group funnel"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/analytics/summary?since=1h&filter=user_prop:plan:pro" | j 'd["totals"]["events"]')" = "1" ] || fail "user_prop filter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/analytics/summary?since=1h&filter=group_prop:company:tier:gold" | j 'd["totals"]["events"]')" = "3" ] || fail "group_prop filter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/analytics/summary?since=1h&filter=group:company:globex" | j 'd["totals"]["events"]')" = "1" ] || fail "group filter"
+BD=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/analytics/breakdown?since=1h&dimension=group_prop:company:tier")
+[ "$(echo "$BD" | j 'sorted((r["value"], r["events"]) for r in d["rows"])')" = "[('', 1), ('gold', 3), ('silver', 1)]" ] || fail "group_prop breakdown: $BD"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/analytics/stickiness?since=1h&identity=group:company" | j 'd["active_in_window"]')" = "2" ] || fail "group stickiness"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/groups?since=1h" | j '[(t["group_type"], t["active_groups"], t["with_properties"]) for t in d["group_types"]]')" = "[('company', 2, 2)]" ] || fail "group types"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/groups?since=1h&group_type=company&property=tier:gold" | j '[(g["group_id"], g["users"], g["properties"]["seats"]) for g in d["groups"]]')" = "[('acme', 2, 12)]" ] || fail "list groups"
+PG=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/groups/company/acme?since=1h")
+[ "$(echo "$PG" | j '(d["properties"]["tier"], d["activity"]["events"], sorted(u["user_id"] for u in d["top_users"]))')" = "('gold', 3, ['alice', 'carol'])" ] || fail "get group: $PG"
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$PSLUG/cohorts" -d '{"name":"pro","identity":"user","properties":{"user_prop:plan":"pro"}}' | j 'd["size"]')" = "1" ] || fail "profile cohort"
+PM=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
+curl -sf "${PM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_group\",\"arguments\":{\"project\":\"$PSLUG\",\"group_type\":\"company\",\"group_id\":\"globex\",\"since\":\"1h\"}}}" | j 'd["result"]["structuredContent"]["properties"]["tier"]' | grep -qx silver || fail mcp-get-group
+curl -sf "${PM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"analytics_retention\",\"arguments\":{\"project\":\"$PSLUG\",\"count_by\":\"group:company\",\"period\":\"day\",\"periods\":1}}}" | j 'd["result"]["structuredContent"]["cohorts"][-1]["size"]' | grep -qx 2 || fail mcp-group-retention
+# Deleting a user removes the profile, the identity link and the anonymous events merged into them.
+PD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$PSLUG/users/alice")
+[ "$(echo "$PD" | j 'd["events"]')" = "2" ] || fail "erase merged user: $PD"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$PSLUG/users/alice?since=1h")" = 404 ] || fail "erased user still has a profile"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"

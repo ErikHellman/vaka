@@ -31,14 +31,11 @@ impl Step {
         }
         let mut filters = BTreeMap::new();
         for f in parts {
-            let bad = || ApiError::bad(format!("step filter `{f}` must look like dimension:value (or prop:<key>:value)"));
             // `prop:<key>:value` names a custom property; otherwise the first colon separates the
             // dimension from the value (values such as URLs may contain colons).
-            let (d, v) = match f.trim_start().strip_prefix("prop:") {
-                Some(rest) => rest.split_once(':').map(|(k, v)| (format!("prop:{k}"), v)).ok_or_else(bad)?,
-                None => f.split_once(':').map(|(d, v)| (d.to_string(), v)).ok_or_else(bad)?,
-            };
-            filters.insert(d.trim().to_string(), v.to_string());
+            let (d, v) = crate::query::split_filter(f)
+                .ok_or_else(|| ApiError::bad(format!("step filter `{f}` must look like dimension:value (or prop:<key>:value)")))?;
+            filters.insert(d, v);
         }
         Ok(Step { event, filters })
     }
@@ -83,16 +80,10 @@ fn step_cond(i: usize, step: &Step, params: &mut Params) -> QResult<String> {
     Ok(format!("({})", conds.join(" AND ")))
 }
 
-/// Who counts as "one person". `visitor` (default for funnels and paths) is the cookieless
-/// visitor id: stable per install on mobile, rotating daily on the web. `user` only counts
-/// identified events. `auto` uses the user id when present, else the visitor id.
-fn actor_expr(identity: Option<&str>, default: &str) -> QResult<(&'static str, &'static str)> {
-    Ok(match identity.unwrap_or(default) {
-        "visitor" => ("visitor_id", "1"),
-        "user" => ("user_id", "user_id != ''"),
-        "auto" => ("if(user_id != '', user_id, visitor_id)", "1"),
-        other => return Err(ApiError::bad(format!("identity must be visitor, user or auto, not `{other}`"))),
-    })
+/// Who counts as "one person" (see `people::actor`): `visitor`, `user`, `auto` (user id, with
+/// anonymous visitors merged into the user they later identified as) or `group:<type>`.
+fn actor_expr(identity: Option<&str>, default: &str) -> QResult<(String, String)> {
+    crate::people::actor(identity, default, "p")
 }
 
 fn parse_window(s: Option<&str>, default_secs: i64) -> QResult<i64> {
@@ -471,6 +462,9 @@ pub struct UserListParams {
     pub since: Option<String>,
     /// Substring of the user id.
     pub query: Option<String>,
+    /// User property filters, e.g. {"plan": "pro"} (`~` contains, `!` not equal).
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
     pub limit: Option<i64>,
 }
 
@@ -479,25 +473,29 @@ pub async fn list_users(state: &AppState, p: &Principal, u: UserListParams) -> Q
     let project = project_for(state, p, &u.project).await?;
     let now = now_ms();
     let since = u.since.as_deref().and_then(|s| parse_time_expr(s, now)).unwrap_or(now - 30 * 86_400_000);
-    let params = vec![
+    let mut params = vec![
         ("p", project.id.clone()),
         ("since", since.to_string()),
         ("q", u.query.clone().unwrap_or_default()),
         ("lim", u.limit.unwrap_or(50).clamp(1, 500).to_string()),
     ];
-    let sql = "SELECT user_id, sum(events) AS events, sum(errors) AS errors, \
+    let (pconds, pparams) = crate::people::user_property_conds(&u.properties)?;
+    params.extend(pparams);
+    let pfilter: String = pconds.iter().map(|c| format!(" AND {c}")).collect();
+    let sql = format!("SELECT user_id, sum(events) AS events, sum(errors) AS errors, \
         formatDateTime(min(first), '%Y-%m-%dT%H:%i:%SZ') AS first_seen, formatDateTime(max(last), '%Y-%m-%dT%H:%i:%SZ') AS last_seen, \
         argMax(release, last) AS last_release, argMax(platform, last) AS platform FROM ( \
           SELECT user_id, count() AS events, 0 AS errors, min(timestamp) AS first, max(timestamp) AS last, argMax(release, timestamp) AS release, argMax(platform, timestamp) AS platform \
-          FROM events WHERE project_id = {p:String} AND user_id != '' AND timestamp >= fromUnixTimestamp64Milli({since:Int64}) GROUP BY user_id \
+          FROM events WHERE project_id = {{p:String}} AND user_id != '' AND timestamp >= fromUnixTimestamp64Milli({{since:Int64}}) GROUP BY user_id \
           UNION ALL \
           SELECT user_id, 0, count(), min(timestamp), max(timestamp), argMax(release, timestamp), argMax(platform, timestamp) \
-          FROM errors WHERE project_id = {p:String} AND user_id != '' AND timestamp >= fromUnixTimestamp64Milli({since:Int64}) GROUP BY user_id \
-        ) WHERE positionCaseInsensitive(user_id, {q:String}) > 0 OR {q:String} = '' \
-        GROUP BY user_id ORDER BY max(last) DESC LIMIT {lim:UInt32}";
-    let rows = state.ch.query(sql, &params).await?;
+          FROM errors WHERE project_id = {{p:String}} AND user_id != '' AND timestamp >= fromUnixTimestamp64Milli({{since:Int64}}) GROUP BY user_id \
+        ) WHERE (positionCaseInsensitive(user_id, {{q:String}}) > 0 OR {{q:String}} = ''){pfilter} \
+        GROUP BY user_id ORDER BY max(last) DESC LIMIT {{lim:UInt32}}");
+    let mut rows = state.ch.query(&sql, &params).await?;
+    crate::people::attach_user_properties(state, &project.id, &mut rows).await?;
     Ok(json!({"project": project.slug, "since": iso_time(since), "users": rows,
-        "note": "Only users the app identified with identify(userId) appear here; anonymous visitors are never listed."}))
+        "note": "Only users the app identified with identify(userId) appear here; anonymous visitors are never listed. get_user returns one user's profile and activity."}))
 }
 
 /// Everything one identified user did, newest first: analytics events, errors and sessions.
@@ -774,6 +772,9 @@ mod tests {
         // Values may contain colons (URLs).
         assert_eq!(Step::parse("pageview|url:https://x.se/a").unwrap().filters["url"], "https://x.se/a");
         assert_eq!(Step::parse("purchase|prop:plan:pro").unwrap().filters["prop:plan"], "pro");
+        let s = Step::parse("purchase|group:company:acme|group_prop:company:tier:gold|user_prop:plan:pro").unwrap();
+        assert_eq!((s.filters["group:company"].as_str(), s.filters["group_prop:company:tier"].as_str(), s.filters["user_prop:plan"].as_str()), ("acme", "gold", "pro"));
+        assert!(Step::parse("purchase|group_prop:company").is_err());
     }
 
     #[test]

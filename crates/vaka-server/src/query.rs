@@ -712,6 +712,11 @@ pub fn dimension_expr(d: &str) -> Option<String> {
             "event" | "name" => "name",
             "type" => "type",
             "screen" => "props['screen']",
+            other if other.starts_with("user_prop:") || other.starts_with("group_prop:") => return crate::people::profile_dimension(other),
+            other if other.starts_with("group:") => {
+                let t = &other["group:".len()..];
+                return crate::people::valid_name(t).then(|| format!("groups['{t}']"));
+            }
             other => {
                 let prop = other.strip_prefix("prop:")?;
                 if prop.is_empty() || prop.len() > 128 || !prop.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)) {
@@ -727,7 +732,7 @@ pub fn dimension_expr(d: &str) -> Option<String> {
 pub const DIMENSIONS: &[&str] = &[
     "path", "url", "hostname", "referrer", "referrer_url", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "country", "device", "device_model", "browser", "browser_version", "os", "os_version", "app_version", "release", "environment",
-    "platform", "event", "type", "screen", "prop:<name>", "cohort (filter only: saved cohort name, `!name` to exclude)",
+    "platform", "event", "type", "screen", "prop:<name>", "group:<type>", "user_prop:<name>", "group_prop:<type>:<name>", "cohort (filter only: saved cohort name, `!name` to exclude)",
 ];
 
 pub(crate) struct Where {
@@ -772,9 +777,29 @@ pub(crate) async fn analytics_where(state: &AppState, project_id: &str, a: &Anal
     Ok(Where { sql: conds.join(" AND "), params, since, until })
 }
 
+/// Split the `dimension:value` form of a filter. Dimensions with a name part (`prop:<key>`,
+/// `group:<type>`, `user_prop:<key>`, `group_prop:<type>:<key>`) keep their colons; values may
+/// contain colons (URLs).
+pub fn split_filter(s: &str) -> Option<(String, String)> {
+    let s = s.trim_start();
+    let parts = match s.split(':').next()? {
+        "prop" | "group" | "user_prop" => 2,
+        "group_prop" => 3,
+        _ => 1,
+    };
+    let mut idx = 0;
+    for _ in 0..parts {
+        idx += s[idx..].find(':')? + 1;
+    }
+    Some((s[..idx - 1].trim().to_string(), s[idx..].to_string()))
+}
+
 /// One `dimension=value` filter as SQL with a named parameter. A value starting with `~` means
 /// contains (case-insensitive), `!` means not equal.
 pub(crate) fn filter_cond(dim: &str, val: &str, name: &str) -> QResult<(String, String)> {
+    if let Some(c) = crate::people::profile_filter(dim, val, name) {
+        return c;
+    }
     let expr = dimension_expr(dim).ok_or_else(|| ApiError::bad(format!("unknown dimension `{dim}`; valid: {}", DIMENSIONS.join(", "))))?;
     Ok(if let Some(v) = val.strip_prefix('~') {
         (format!("positionCaseInsensitive({expr}, {{{name}:String}}) > 0"), v.to_string())
