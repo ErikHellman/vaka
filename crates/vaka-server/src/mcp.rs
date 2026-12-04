@@ -78,6 +78,13 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "frustration_signals",
     "list_attachments",
     "get_attachment",
+    "tracking_plan_violations",
+    // Annotations include release names, which ingest clients choose.
+    "list_annotations",
+    "analytics_timeseries",
+    "errors_timeseries",
+    "performance_timeseries",
+    "sessions_timeseries",
     "db_queries",
     "http_dependencies",
     "cache_stats",
@@ -756,6 +763,51 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
             let q: crate::attachments::GetParams = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid arguments: {e}")))?;
             crate::attachments::get(state, p, &req(&a, "attachment_id")?, q).await?
         }
+        // Annotations and tracking plan (data governance).
+        "create_annotation" => {
+            let an: crate::annotations::AnnotationIn = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid annotation: {e}")))?;
+            crate::annotations::create(state, p, &req(&a, "project")?, an).await?
+        }
+        "list_annotations" => {
+            let l = crate::annotations::ListParams { since: s(&a, "since"), until: s(&a, "until"), tag: s(&a, "tag"), releases: a.get("releases").and_then(|v| v.as_bool()), limit: i(&a, "limit") };
+            crate::annotations::list(state, p, &req(&a, "project")?, l).await?
+        }
+        "delete_annotation" => crate::annotations::delete_one(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
+        "get_tracking_plan" => crate::tracking_plan::get_plan(state, p, &req(&a, "project")?, a.get("volume").and_then(|v| v.as_bool()).unwrap_or(true)).await?,
+        "set_tracking_plan" => {
+            let sp: crate::tracking_plan::SetPlan = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid tracking plan: {e}")))?;
+            crate::tracking_plan::set_plan(state, p, &req(&a, "project")?, sp).await?
+        }
+        "tracking_plan_violations" => {
+            crate::tracking_plan::violations(state, p, &req(&a, "project")?, crate::tracking_plan::ViolationParams { since: s(&a, "since"), limit: i(&a, "limit") }).await?
+        }
+        // Lookup tables.
+        "set_lookup_table" => crate::lookups::set_table(state, p, &req(&a, "project")?, &req(&a, "name")?, &req(&a, "key")?, &req(&a, "csv")?).await?,
+        "list_lookup_tables" => crate::lookups::list_tables(state, p, &req(&a, "project")?).await?,
+        "get_lookup_table" => crate::lookups::get_table(state, p, &req(&a, "project")?, &req(&a, "name")?, i(&a, "limit")).await?,
+        "delete_lookup_table" => crate::lookups::delete_table(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
+        // Data export.
+        "export_data" => {
+            let e = crate::exports::ExportIn { dataset: s(&a, "dataset"), format: s(&a, "format"), since: s(&a, "since"), until: s(&a, "until") };
+            crate::exports::create(state, p, &req(&a, "project")?, e, i(&a, "wait_seconds").unwrap_or(20).clamp(0, 60) as u64).await?
+        }
+        "get_export" => crate::exports::get_one(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
+        "list_exports" => crate::exports::list(state, p, &req(&a, "project")?).await?,
+        "create_export_schedule" => {
+            let sc: crate::exports::ScheduleIn = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid export schedule: {e}")))?;
+            crate::exports::create_schedule(state, p, &req(&a, "project")?, sc).await?
+        }
+        "list_export_schedules" => crate::exports::list_schedules(state, p, &req(&a, "project")?).await?,
+        "delete_export_schedule" => crate::exports::delete_schedule(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
+        "run_export_schedule" => crate::exports::run_schedule(state, p, &req(&a, "project")?, &req(&a, "name")?).await?,
+        // Cohort sync.
+        "create_cohort_sync" => {
+            let c = crate::cohort_sync::SyncIn { cohort: req(&a, "cohort")?, url: req(&a, "url")?, frequency: s(&a, "frequency") };
+            crate::cohort_sync::create(state, p, &req(&a, "project")?, c).await?
+        }
+        "list_cohort_syncs" => crate::cohort_sync::list(state, p, &req(&a, "project")?).await?,
+        "run_cohort_sync" => crate::cohort_sync::run_now(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
+        "delete_cohort_sync" => crate::cohort_sync::delete(state, p, &req(&a, "project")?, &req(&a, "id")?).await?,
         "detect_performance_issues" => crate::perfissues::mcp_call(state, p, &a).await?,
         n if crate::spaninsights::TOOLS.contains(&n) => crate::spaninsights::call(state, p, n, crate::spaninsights::args(&a).map_err(ToolError::Failed)?).await?,
         _ => return Err(ToolError::Unknown),
@@ -1972,6 +2024,150 @@ Filter by event or issue. get_event and get_issue list them too; read text files
             true,
             false,
         ),
+        tool(
+            "create_annotation",
+            "Create annotation",
+            "Pin a note to a moment (or a span with `end`), e.g. a deploy, a campaign, an outage or a pricing change. Timeseries and anomaly tools return annotations in their window, so later analysis can tie changes to causes. Releases are annotated automatically. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("text", prop("string", "What happened (up to 500 characters)")),
+                ("time", prop("string", "When: relative (2h) or RFC 3339 (default now)")),
+                ("end", prop("string", "Optional end time for something that lasted")),
+                ("tags", json!({"type": "array", "items": {"type": "string"}, "description": "Up to 10 tags, e.g. [\"deploy\", \"marketing\"]"})),
+            ],
+            &["project", "text"],
+            false,
+            false,
+        ),
+        tool(
+            "list_annotations",
+            "List annotations",
+            "Annotations in a window, oldest first: manual notes and releases (source `release`, when Vaka first saw the version).",
+            vec![
+                ("project", project()),
+                ("since", since()),
+                ("until", until()),
+                ("tag", prop("string", "Only annotations with this tag (`release` for releases only)")),
+                ("releases", prop("boolean", "Include release annotations (default true)")),
+                ("limit", prop("integer", "Max annotations (default 100)")),
+            ],
+            &["project"],
+            true,
+            false,
+        ),
+        tool("delete_annotation", "Delete annotation", "Delete a manual annotation. Needs a write token.", vec![("project", project()), ("id", prop("string", "Annotation id"))], &["project", "id"], false, true),
+        tool(
+            "get_tracking_plan",
+            "Get tracking plan",
+            "The project's tracking plan: each planned event with description, owner, status (expected, deprecated, hidden), expected properties with types, and its volume in the last 7 days.",
+            vec![("project", project()), ("volume", prop("boolean", "Include 7-day volume and last seen (default true)"))],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "set_tracking_plan",
+            "Set tracking plan",
+            "Add or update planned events (upsert by event name), remove some, or replace the whole plan. Hidden events are left out of list_event_names; deprecated ones are reported while still sent. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("events", json!({"type": "array", "description": "Entries: {event, description?, owner?, status?: expected|deprecated|hidden, properties?: {name: {type?: string|number|boolean|any, required?: bool, description?}}}. When properties are listed, other keys count as unexpected.", "items": {"type": "object", "properties": {"event": {"type": "string"}}, "required": ["event"]}})),
+                ("remove", json!({"type": "array", "items": {"type": "string"}, "description": "Event names to remove from the plan"})),
+                ("replace", prop("boolean", "Make `events` the whole plan, removing everything else (default false)")),
+            ],
+            &["project"],
+            false,
+            false,
+        ),
+        tool(
+            "tracking_plan_violations",
+            "Tracking plan violations",
+            "Compare the tracking plan with what arrived: unexpected events, expected events that never arrived, deprecated events still sent (with top releases), and for events that list properties: unexpected keys, missing required keys and type mismatches.",
+            vec![("project", project()), ("since", prop("string", "Window start (default 7d)")), ("limit", prop("integer", "Max entries per list (default 50)"))],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "set_lookup_table",
+            "Set lookup table",
+            "Upload (or replace) a CSV that maps a dimension's values to attributes, e.g. plan ids to tier and price. The first CSV column is the key, the header names the columns. Then break down, group or filter by `lookup:<name>.<column>` in analytics tools and funnels. Up to 5000 rows and 20 columns. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("name", prop("string", "Table name (letters, digits, _ or -), e.g. plans")),
+                ("key", prop("string", "Dimension whose value is looked up: prop:<name>, user_id, country, path, ...")),
+                ("csv", prop("string", "CSV text with a header row; the first column holds the keys")),
+            ],
+            &["project", "name", "key", "csv"],
+            false,
+            false,
+        ),
+        tool("list_lookup_tables", "List lookup tables", "Lookup tables with their key, columns, row counts and the `lookup:` dimensions they provide.", vec![("project", project())], &["project"], true, false),
+        tool(
+            "get_lookup_table",
+            "Get lookup table",
+            "One lookup table's key, columns and sample rows.",
+            vec![("project", project()), ("name", prop("string", "Table name")), ("limit", prop("integer", "Max sample rows (default 20)"))],
+            &["project", "name"],
+            true,
+            false,
+        ),
+        tool("delete_lookup_table", "Delete lookup table", "Delete a lookup table. Needs a write token.", vec![("project", project()), ("name", prop("string", "Table name"))], &["project", "name"], false, true),
+        tool(
+            "export_data",
+            "Export raw data",
+            "Export raw rows (events, errors, sessions or spans) for a window as NDJSON or Parquet. Waits up to wait_seconds for the file, then returns status and a download_url (GET it with the same bearer token; kept 7 days). If still running, poll get_export. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("dataset", prop("string", "events (default), errors, sessions or spans")),
+                ("format", prop("string", "ndjson (default) or parquet")),
+                ("since", prop("string", "Window start (default 24h)")),
+                ("until", until()),
+                ("wait_seconds", prop("integer", "Wait up to this long for the file (default 20, max 60)")),
+            ],
+            &["project"],
+            false,
+            false,
+        ),
+        tool("get_export", "Get export", "Status of an export, with download_url when done. Needs a write token.", vec![("project", project()), ("id", prop("string", "Export id"))], &["project", "id"], true, false),
+        tool("list_exports", "List exports", "Recent on-demand exports with status and download links. Needs a write token.", vec![("project", project())], &["project"], true, false),
+        tool(
+            "create_export_schedule",
+            "Create export schedule",
+            "Continuously export completed hours (or days) of raw data to S3-compatible storage: the server's own bucket (destination {\"kind\": \"server\"}) or yours ({\"kind\": \"s3\", bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}). One file per dataset and period at <prefix><project>/<dataset>/<YYYY-MM-DD>/<HH>.<ext>. Writes a check file first to verify access. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("name", prop("string", "Schedule name (letters, digits, - or _)")),
+                ("datasets", json!({"type": "array", "items": {"type": "string"}, "description": "events, errors, sessions, spans (default [\"events\"])"})),
+                ("format", prop("string", "ndjson (default) or parquet")),
+                ("frequency", prop("string", "hourly (default) or daily")),
+                ("destination", json!({"type": "object", "description": "{kind: server} or {kind: s3, bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}"})),
+                ("start", prop("string", "Backfill from this time, e.g. 7d (default: start with the current period)")),
+            ],
+            &["project", "name", "destination"],
+            false,
+            false,
+        ),
+        tool("list_export_schedules", "List export schedules", "Export schedules with destination (no secrets), how far they have exported, and the last error.", vec![("project", project())], &["project"], true, false),
+        tool("run_export_schedule", "Run export schedule", "Write every completed period that is due now, instead of waiting for the next minute's pass. Needs a write token.", vec![("project", project()), ("name", prop("string", "Schedule name"))], &["project", "name"], false, false),
+        tool("delete_export_schedule", "Delete export schedule", "Stop and delete an export schedule (files already written stay). Needs a write token.", vec![("project", project()), ("name", prop("string", "Schedule name"))], &["project", "name"], false, true),
+        tool(
+            "create_cohort_sync",
+            "Create cohort sync",
+            "Deliver a saved cohort's membership changes to a webhook hourly or daily: who joined (`added`) and who left (`removed`), in signed batches of up to 1000. The first run sends every member. Returns a signing secret once. Needs a write token.",
+            vec![
+                ("project", project()),
+                ("cohort", prop("string", "Saved cohort name or id")),
+                ("url", prop("string", "Webhook URL (public https endpoint)")),
+                ("frequency", prop("string", "hourly (default) or daily")),
+            ],
+            &["project", "cohort", "url"],
+            false,
+            false,
+        ),
+        tool("list_cohort_syncs", "List cohort syncs", "Cohort syncs with webhook, schedule, members delivered and the last result.", vec![("project", project())], &["project"], true, false),
+        tool("run_cohort_sync", "Run cohort sync", "Sync now and report how many people were added and removed. Needs a write token.", vec![("project", project()), ("id", prop("string", "Sync id"))], &["project", "id"], false, false),
+        tool("delete_cohort_sync", "Delete cohort sync", "Stop and delete a cohort sync. Needs a write token.", vec![("project", project()), ("id", prop("string", "Sync id"))], &["project", "id"], false, true),
     ];
     all.extend(crate::spaninsights::mcp_tools());
     all.push(crate::perfissues::mcp_tool());

@@ -330,6 +330,46 @@ collapse consecutive repeats; `(end)` marks where the visit ended.
 Anonymous web visitors get a new visitor id every day, so web retention beyond the first day only
 says something about identified users (`identity=user`).
 
+## Annotations, tracking plan and lookup tables
+
+See [governance](governance.md).
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/annotations` | Manual and release annotations in a window: `since` (default 30d), `until`, `tag`, `releases`, `limit` |
+| `POST /projects/{p}/annotations` | `{text, time?, end?, tags?}` (write scope) |
+| `DELETE /projects/{p}/annotations/{id}` | Delete a manual annotation |
+| `GET /projects/{p}/tracking-plan` | The plan with 7-day volume per event (`volume=false` skips it) |
+| `PUT /projects/{p}/tracking-plan` | `{events: [{event, description?, owner?, status?, properties?}], remove?: [event], replace?: bool}` (write scope) |
+| `GET /projects/{p}/tracking-plan/violations` | Plan vs. arrivals since `since` (default 7d) |
+
+| `GET /projects/{p}/lookup-tables` | Lookup tables with key, columns and row counts |
+| `GET /projects/{p}/lookup-tables/{name}` | One table with `sample` rows |
+| `PUT /projects/{p}/lookup-tables/{name}` | Raw CSV body with `?key=prop:plan_id`, or JSON `{key, csv}` (write scope). First column = key |
+| `DELETE /projects/{p}/lookup-tables/{name}` | Delete a table |
+
+Timeseries responses and `/anomalies` include `annotations` for their window. Any analytics
+dimension (breakdown, `group_by`, funnel `breakdown`, `filter`) can be `lookup:<table>.<column>`.
+
+## Data export
+
+See [export](export.md). Write scope.
+
+| Method & path | Description |
+| --- | --- |
+| `POST /projects/{p}/exports` | Start an export: `{dataset?: events\|errors\|sessions\|spans, format?: ndjson\|parquet, since?, until?}`; `?wait=<secs>` (max 60) |
+| `GET /projects/{p}/exports` | Recent exports |
+| `GET /projects/{p}/exports/{id}` | Status with `download_url` when done |
+| `GET /projects/{p}/exports/{id}/download` | The file (kept 7 days) |
+| `GET /projects/{p}/export-schedules` | Scheduled exports |
+| `POST /projects/{p}/export-schedules` | `{name, datasets?, format?, frequency?: hourly\|daily, start?, destination: {kind: server} \| {kind: s3, bucket, region?, endpoint?, prefix?, path_style?, access_key_id, secret_access_key}}` |
+| `POST /projects/{p}/export-schedules/{name}/run` | Write every due period now |
+| `DELETE /projects/{p}/export-schedules/{name}` | Delete a schedule |
+| `GET /projects/{p}/cohort-syncs` | Cohort syncs (membership changes to a webhook) |
+| `POST /projects/{p}/cohort-syncs` | `{cohort, url, frequency?: hourly\|daily}`; returns the signing `secret` once |
+| `POST /projects/{p}/cohort-syncs/{id}/run` | Sync now |
+| `DELETE /projects/{p}/cohort-syncs/{id}` | Delete |
+
 ## Debug files
 
 | Method & path | Description |

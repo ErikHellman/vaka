@@ -135,6 +135,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/users", get(list_users))
         .route("/api/v1/users/invite", post(invite_user))
         .route("/api/v1/users/{id}", patch(update_user).delete(delete_user))
+        .merge(crate::annotations::router())
+        .merge(crate::tracking_plan::router())
+        .merge(crate::lookups::router())
+        .merge(crate::exports::router())
+        .merge(crate::cohort_sync::router())
         .route("/api/v1/openapi.json", get(|| async { Json(crate::openapi::spec()) }))
         .merge(crate::metrics::api_router())
 }
@@ -732,8 +737,10 @@ fn analytics_params(project: String, raw: Option<String>) -> (AnalyticsParams, B
             "until" => a.until = Some(v.to_string()),
             "type" => a.r#type = Some(v.to_string()),
             "filter" => {
-                if let Some((d, val)) = v.split_once(':') {
-                    a.filters.insert(d.to_string(), val.to_string());
+                // `prop:<name>:<value>` and `lookup:<table>.<column>:<value>` have a colon in the dimension.
+                let skip = ["prop:", "lookup:"].iter().find(|p| v.starts_with(**p)).map_or(0, |p| p.len());
+                if let Some(i) = v[skip..].find(':') {
+                    a.filters.insert(v[..skip + i].to_string(), v[skip + i + 1..].to_string());
                 }
             }
             other => {

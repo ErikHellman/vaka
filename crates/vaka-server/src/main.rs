@@ -2,17 +2,20 @@
 mod admin;
 mod agents;
 mod alerts;
+mod annotations;
 mod anomalies;
 mod api;
 mod auth;
 mod autocapture;
 mod ch;
+mod cohort_sync;
 mod cohorts;
 mod config;
 mod cron;
 mod db;
 mod docs;
 mod attachments;
+mod exports;
 mod minidumps;
 mod feedback;
 mod fixctx;
@@ -25,6 +28,7 @@ mod ingest_controls;
 mod ingest;
 mod insights;
 mod live;
+mod lookups;
 mod maintenance;
 mod mcp;
 mod metric_alerts;
@@ -58,6 +62,7 @@ mod state;
 mod symbolicate;
 mod timeline;
 mod timeseries;
+mod tracking_plan;
 mod util;
 
 use axum::http::{HeaderValue, Method};
@@ -157,6 +162,8 @@ async fn main() -> anyhow::Result<()> {
     attachments::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
+    exports::spawn_worker(state.clone());
+    cohort_sync::spawn_worker(state.clone());
     agents::spawn_settings_loader(state.clone());
 
     let ingest_cors = CorsLayer::new()

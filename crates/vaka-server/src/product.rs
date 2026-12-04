@@ -148,7 +148,14 @@ pub async fn funnel(state: &AppState, p: &Principal, f: FunnelParams) -> QResult
             params.push("cbout", format!("not in {name}"));
             Some(format!("if({}, {{cbin:String}}, {{cbout:String}})", c.condition(false)))
         }
-        Some(d) => Some(crate::query::dimension_expr(d).ok_or_else(|| ApiError::bad(format!("unknown breakdown dimension `{d}` (or cohort:<name>)")))?),
+        Some(d) if d.starts_with("lookup:") => {
+            let (expr, lk) = crate::lookups::lookup_expr(state, &project.id, d, crate::lookups::SLOT_FUNNEL).await?;
+            for (k, v) in lk {
+                params.push(k, v);
+            }
+            Some(expr)
+        }
+        Some(d) => Some(crate::query::dimension_expr(d).ok_or_else(|| ApiError::bad(format!("unknown breakdown dimension `{d}` (or cohort:<name>, lookup:<table>.<column>)")))?),
         None => None,
     };
     // Breakdown value = the person's first non-empty value of the dimension among matching events.
@@ -457,6 +464,19 @@ pub async fn event_catalog(state: &AppState, p: &Principal, a: AnalyticsParams, 
             &params.refs(),
         )
         .await?;
+    // Tracking plan metadata: description, owner and status; hidden events are left out.
+    let plan = crate::tracking_plan::load(state, &project.id).await?;
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|mut r| {
+            let Some(e) = r["name"].as_str().and_then(|n| plan.get(n)) else { return Some(r) };
+            if e.status.as_deref() == Some("hidden") {
+                return None;
+            }
+            r["plan"] = json!({"description": e.description, "owner": e.owner, "status": e.status});
+            Some(r)
+        })
+        .collect();
     Ok(json!({
         "project": project.slug,
         "window": {"since": iso_time(w.since), "until": iso_time(w.until)},

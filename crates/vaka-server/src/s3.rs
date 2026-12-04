@@ -111,6 +111,11 @@ impl S3 {
         Ok(Self { cfg, http: reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()? })
     }
 
+    /// With a caller-supplied HTTP client (e.g. one that only reaches public addresses).
+    pub fn with_client(cfg: S3Config, http: reqwest::Client) -> Self {
+        Self { cfg, http }
+    }
+
     fn request(&self, method: reqwest::Method, key: &str, body: Option<&[u8]>) -> reqwest::RequestBuilder {
         let (url, host, uri) = self.cfg.location(key);
         let hash = sha256_hex(body.unwrap_or(b""));
@@ -124,7 +129,8 @@ impl S3 {
             .header("authorization", auth)
             .timeout(Duration::from_secs(600));
         if let Some(b) = body {
-            req = req.body(b.to_vec());
+            // Explicit, so an empty object still carries `Content-Length: 0`.
+            req = req.header("content-length", b.len()).body(b.to_vec());
         }
         req
     }

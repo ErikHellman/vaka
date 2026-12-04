@@ -774,6 +774,126 @@ sleep 2
 CTRY=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GEO_SLUG/analytics/breakdown?dimension=country&since=1h")
 [ "$(echo "$CTRY" | j 'sorted(r["value"] for r in d["rows"])')" = "['SE', 'US']" ] || fail "country lookup: $CTRY"
 
+# Data governance: tracking plan (violations, hidden events) and annotations (manual + release).
+GOV=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d '{"name":"smoke-governance","platform":"javascript"}')
+GOV_KEY=$(echo "$GOV" | j 'd["ingest_key"]'); GOV_SLUG=$(echo "$GOV" | j 'd["slug"]')
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d '{"items":[
+ {"type":"event","name":"signup","props":{"plan":"pro","trial_days":"14"}},
+ {"type":"event","name":"signup","props":{"plan":"free","trial_days":"soon","ref":"x"}},
+ {"type":"event","name":"signup","props":{"trial_days":7}},
+ {"type":"event","name":"legacy_click"},
+ {"type":"event","name":"debug_ping"},
+ {"type":"event","name":"surprise"},
+ {"type":"event","name":"pageview","url":"https://gov.example.com/"},
+ {"type":"error","release":"9.0.0","message":"gov boom"}]}' >/dev/null || fail "governance ingest"
+sleep 2
+curl -sf "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan" -d '{"events":[
+ {"event":"signup","owner":"growth","description":"Account created","properties":{"plan":{"type":"string","required":true},"trial_days":{"type":"number"}}},
+ {"event":"legacy_click","status":"deprecated"},{"event":"debug_ping","status":"hidden"},{"event":"checkout"},{"event":"gone"}]}' | j 'd["events_in_plan"]' | grep -qx 5 || fail "set tracking plan"
+curl -sf "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan" -d '{"remove":["gone"]}' | j 'd["removed"]' | grep -qx 1 || fail "tracking plan remove"
+curl -s "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan" -d '{"events":[{"event":"x","status":"maybe"}]}' | grep -q 'status of' || fail "tracking plan validation"
+TP=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan")
+[ "$(echo "$TP" | j '{e["event"]: e["events_7d"] for e in d["events"]}')" = "{'checkout': 0, 'debug_ping': 1, 'legacy_click': 1, 'signup': 3}" ] || fail "tracking plan volume: $TP"
+V=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/tracking-plan/violations?since=1h")
+[ "$(echo "$V" | j '[e["event"] for e in d["unexpected_events"]]')" = "['surprise']" ] || fail "unexpected events: $V"
+[ "$(echo "$V" | j '[e["event"] for e in d["missing_expected_events"]]')" = "['checkout']" ] || fail "missing events: $V"
+[ "$(echo "$V" | j '[e["event"] for e in d["deprecated_events_still_sent"]]')" = "['legacy_click']" ] || fail "deprecated events: $V"
+[ "$(echo "$V" | j 'sorted((i["kind"], i["property"], i["events"]) for i in d["property_issues"][0]["issues"])')" = "[('missing_required_property', 'plan', 1), ('type_mismatch', 'trial_days', 1), ('unexpected_property', 'ref', 1)]" ] || fail "property issues: $V"
+EN=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/events?since=1h")
+[ "$(echo "$EN" | j 'sorted(e["name"] for e in d["events"])')" = "['legacy_click', 'pageview', 'signup', 'surprise']" ] || fail "hidden event listed: $EN"
+[ "$(echo "$EN" | j '[e["plan"]["owner"] for e in d["events"] if e["name"] == "signup"][0]')" = "growth" ] || fail "event catalog plan: $EN"
+AN=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/annotations" -d '{"text":"Pricing page redesign","time":"30m","tags":["Deploy","web"]}') || fail "create annotation"
+AN_ID=$(echo "$AN" | j 'd["id"]')
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/annotations" -d '{"text":"x","time":"1h","end":"2h"}' | grep -q 'end must not' || fail "annotation validation"
+AL=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/annotations?since=2h")
+[ "$(echo "$AL" | j 'sorted((a["source"], a["text"]) for a in d["annotations"])')" = "[('manual', 'Pricing page redesign'), ('release', 'Release 9.0.0 first seen')]" ] || fail "list annotations: $AL"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/annotations?since=2h&tag=deploy" | j 'len(d["annotations"])')" = "1" ] || fail "annotation tag filter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/timeseries?since=2h" | j 'len(d["annotations"])')" = "2" ] || fail "timeseries annotations"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/anomalies?window=1h" | j 'd["annotations"][0]["text"]' | grep -q 'Pricing' || fail "anomaly annotations"
+MV=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"tracking_plan_violations\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"since\":\"1h\"}}}")
+[ "$(echo "$MV" | j 'd["result"]["structuredContent"]["missing_expected_events"][0]["event"]')" = "checkout" ] || fail "mcp tracking_plan_violations: $MV"
+MA=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"tools/call\",\"params\":{\"name\":\"create_annotation\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"text\":\"Campaign\",\"tags\":[\"marketing\"]}}}")
+[ "$(echo "$MA" | j 'd["result"]["structuredContent"]["tags"]')" = "['marketing']" ] || fail "mcp create_annotation: $MA"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/annotations/$AN_ID" >/dev/null || fail "delete annotation"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/annotations/$AN_ID")" = 404 ] || fail "delete annotation twice"
+
+# Lookup tables: CSV keyed by a property, used as a breakdown, group_by, filter and funnel breakdown.
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d '{"items":[
+ {"type":"event","name":"lk_buy","anon_id":"l1","user_id":"l-1","props":{"plan_id":"p1"}},
+ {"type":"event","name":"lk_buy","anon_id":"l2","user_id":"l-2","props":{"plan_id":"p2"}},
+ {"type":"event","name":"lk_buy","anon_id":"l3","user_id":"l-3","props":{"plan_id":"p3"}},
+ {"type":"event","name":"lk_buy","anon_id":"l4","user_id":"l-4","props":{"plan_id":"p9"}},
+ {"type":"event","name":"lk_done","anon_id":"l1","user_id":"l-1"}]}' >/dev/null || fail "lookup ingest"
+sleep 2
+LT=$(curl -sf -H "authorization: Bearer $TOKEN" -H 'content-type: text/csv' -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/plans?key=prop:plan_id" --data-binary $'plan_id,tier,price\np1,pro,10\np2,"pro",12\np3,free,0\n') || fail "upload lookup table"
+[ "$(echo "$LT" | j '(d["rows"], d["columns"])')" = "(3, ['tier', 'price'])" ] || fail "lookup table: $LT"
+curl -s -H "authorization: Bearer $TOKEN" -H 'content-type: text/csv' -X PUT "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/bad?key=prop:x" --data-binary $'id,a\n1\n' | grep -q 'fields' || fail "lookup csv validation"
+LB=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/breakdown?dimension=lookup:plans.tier&since=1h&filter=event:lk_buy")
+[ "$(echo "$LB" | j 'sorted((r["value"], r["events"]) for r in d["rows"])')" = "[('', 1), ('free', 1), ('pro', 2)]" ] || fail "lookup breakdown: $LB"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/summary?since=1h&filter=lookup:plans.tier:pro" | j 'd["totals"]["events"]')" = "2" ] || fail "lookup filter"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/timeseries?since=1h&group_by=lookup:plans.price&filter=event:lk_buy" | j 'sorted(g["key"] for g in d["groups"])')" = "['', '0', '10', '12']" ] || fail "lookup group_by"
+LF=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/funnel?since=1h&identity=user&step=lk_buy&step=lk_done&breakdown=lookup:plans.tier")
+[ "$(echo "$LF" | j 'sorted((r["value"], [s["count"] for s in r["steps"]]) for r in d["breakdown"]["rows"])')" = "[('(none)', [1, 0]), ('free', [1, 0]), ('pro', [2, 1])]" ] || fail "lookup funnel breakdown: $LF"
+curl -s "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/analytics/breakdown?dimension=lookup:plans.nope&since=1h" | grep -q 'has no column' || fail "lookup unknown column"
+ML=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"tools/call\",\"params\":{\"name\":\"set_lookup_table\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"name\":\"users\",\"key\":\"user_id\",\"csv\":\"user,segment\\nl-1,vip\\n\"}}}")
+[ "$(echo "$ML" | j 'd["result"]["structuredContent"]["rows"]')" = "1" ] || fail "mcp set_lookup_table: $ML"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables" | j '[t["name"] for t in d["lookup_tables"]]')" = "['plans', 'users']" ] || fail "list lookup tables"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/plans" | j 'd["sample"][0] == {"key": "p1", "tier": "pro", "price": "10"}')" = "True" ] || fail "get lookup table"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/lookup-tables/users" >/dev/null || fail "delete lookup table"
+
+# Data export: on-demand NDJSON and Parquet with download; export schedules when the server has S3.
+TS2H=$(( $(date +%s) - 7200 ))
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d "{\"items\":[
+ {\"type\":\"event\",\"name\":\"exp_old\",\"timestamp\":$TS2H},{\"type\":\"event\",\"name\":\"exp_old\",\"timestamp\":$((TS2H+1))}]}" >/dev/null || fail "export ingest"
+sleep 2
+EX=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports?wait=30" -d '{"dataset":"events","since":"3h"}') || fail "export_data"
+[ "$(echo "$EX" | j 'd["status"]')" = "done" ] || fail "export not done: $EX"
+EX_ROWS=$(echo "$EX" | j 'd["rows"]')
+EX_FILE=$(mktemp)
+# download_url is built from VAKA_PUBLIC_URL; keep its path and use this instance's address.
+dl() { echo "$VAKA$(echo "$1" | j 'd["download_url"].split("/api/v1/", 1)[0] and "/api/v1/" + d["download_url"].split("/api/v1/", 1)[1]')"; }
+curl -sf -H "authorization: Bearer $TOKEN" -o "$EX_FILE" "$(dl "$EX")" || fail "export download"
+[ "$(wc -l < "$EX_FILE" | tr -d ' ')" = "$EX_ROWS" ] || fail "export rows: $EX_ROWS vs $(wc -l < "$EX_FILE")"
+[ "$EX_ROWS" -ge 10 ] || fail "export too few rows: $EX"
+head -1 "$EX_FILE" | j 'd["project_id"] != "" and "retention_days" not in d' | grep -qx True || fail "export row shape: $(head -c 300 "$EX_FILE")"
+PQ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports?wait=30" -d '{"dataset":"errors","format":"parquet","since":"3h"}') || fail "parquet export"
+curl -sf -H "authorization: Bearer $TOKEN" "$(dl "$PQ")" | head -c 4 | grep -q PAR1 || fail "parquet magic: $PQ"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/exports" -d '{"dataset":"logs"}' | grep -q 'dataset must be' || fail "export dataset validation"
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GOV_SLUG/exports" | j 'len(d["exports"])')" = "2" ] || fail "list exports"
+ME=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"tools/call\",\"params\":{\"name\":\"export_data\",\"arguments\":{\"project\":\"$GOV_SLUG\",\"dataset\":\"sessions\",\"since\":\"3h\"}}}")
+[ "$(echo "$ME" | j 'd["result"]["structuredContent"]["status"]')" = "done" ] || fail "mcp export_data: $ME"
+ES=$(curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"lake","datasets":["events","errors"],"frequency":"hourly","start":"3h","destination":{"kind":"server"}}')
+if echo "$ES" | grep -q 'no S3 bucket'; then
+  echo "export schedules: no server S3 bucket, skipped"
+else
+  [ "$(echo "$ES" | j 'd["name"]')" = "lake" ] || fail "create export schedule: $ES"
+  ER=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake/run") || fail "run export schedule"
+  [ "$(echo "$ER" | j '(d["files_written_now"] >= 4, d["last_error"])')" = "(True, '')" ] || fail "export schedule run: $ER"
+  [ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake/run" | j 'd["files_written_now"]')" = "0" ] || fail "export schedule not idempotent"
+  curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules/lake" >/dev/null || fail "delete export schedule"
+fi
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/export-schedules" -d '{"name":"x","destination":{"kind":"s3","bucket":"b","endpoint":"http://169.254.169.254","access_key_id":"a","secret_access_key":"s"}}' | grep -q "can't write\|not a public" || fail "export destination validation"
+
+# Cohort sync: membership changes go to a webhook, signed; only changes after the first run.
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohorts" -d '{"name":"lk-buyers","identity":"user","criteria":[{"event":"lk_buy"}]}' >/dev/null || fail "sync cohort"
+CS=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs" -d "{\"cohort\":\"lk-buyers\",\"url\":\"http://127.0.0.1:$HOOK_PORT/cohort\"}") || fail "create cohort sync"
+CS_ID=$(echo "$CS" | j 'd["id"]'); [ "$(echo "$CS" | j 'len(d["secret"])')" -ge 20 ] || fail "cohort sync secret: $CS"
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"], d["last_status"])')" = "(4, 0, 'ok')" ] || fail "first cohort sync"
+grep '^/cohort cohort_sync ' "$HOOKS" | tail -1 | cut -d' ' -f3- | j 'sorted(d["added"])' | grep -qx "\['l-1', 'l-2', 'l-3', 'l-4'\]" || fail "cohort sync payload: $(grep '^/cohort' "$HOOKS")"
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GOV_KEY" -H 'content-type: application/json' -d '{"items":[{"type":"event","name":"lk_buy","anon_id":"l5","user_id":"l-5"}]}' >/dev/null || fail "sync ingest"
+sleep 2
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"], d["members_delivered"])')" = "(1, 0, 5)" ] || fail "second cohort sync"
+grep '^/cohort cohort_sync ' "$HOOKS" | tail -1 | cut -d' ' -f3- | j 'd["added"]' | grep -qx "\['l-5'\]" || fail "cohort sync delta"
+curl -s "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs" -d '{"cohort":"nope","url":"https://example.com/x"}' | grep -q 'unknown cohort' || fail "cohort sync validation"
+CF2=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs" -d "{\"cohort\":\"lk-buyers\",\"url\":\"http://127.0.0.1:$HOOK_PORT/fail\",\"frequency\":\"daily\"}" | j 'd["id"]')
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2/run" | j '(d["last_status"], d["members_delivered"])')" = "('failed', 0)" ] || fail "failing cohort sync"
+MS=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"tools/call\",\"params\":{\"name\":\"list_cohort_syncs\",\"arguments\":{\"project\":\"$GOV_SLUG\"}}}")
+[ "$(echo "$MS" | j 'len(d["result"]["structuredContent"]["syncs"])')" = "2" ] || fail "mcp list_cohort_syncs: $MS"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2" >/dev/null || fail "delete cohort sync"
+curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/users/l-5" >/dev/null || fail "gdpr cohort sync"
+[ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"])')" = "(0, 0)" ] || fail "cohort sync after erasure"
+
+
 # Profiling (own project): JSON profiles in two releases, a span + error in the same trace, pprof upload
 PRO=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-profiles\",\"platform\":\"node\"}")
 PRO_KEY=$(echo "$PRO" | j 'd["ingest_key"]'); PRO_SLUG=$(echo "$PRO" | j 'd["slug"]')
