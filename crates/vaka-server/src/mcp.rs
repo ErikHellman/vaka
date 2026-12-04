@@ -65,6 +65,8 @@ const UNTRUSTED_TOOLS: &[&str] = &[
     "release_health",
     "compare_releases",
     "get_release_commits",
+    "list_attachments",
+    "get_attachment",
     "tracking_plan_violations",
     // Annotations include release names, which ingest clients choose.
     "list_annotations",
@@ -534,6 +536,15 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
         "apply_ownership_rules" => crate::ownership::apply_ownership(state, p, &req(&a, "project")?, a.get("all").and_then(|v| v.as_bool()).unwrap_or(false)).await?,
         "get_ownership_rules" => crate::ownership::get_ownership(state, p, &req(&a, "project")?).await?,
         "set_ownership_rules" => crate::ownership::set_ownership(state, p, &req(&a, "project")?, &s(&a, "rules").unwrap_or_default()).await?,
+        "get_grouping_rules" => crate::grouping_rules::get_rules(state, p, &req(&a, "project")?).await?,
+        "set_grouping_rules" => crate::grouping_rules::set_rules(state, p, &req(&a, "project")?, &s(&a, "rules").unwrap_or_default()).await?,
+        "preview_grouping" => crate::grouping_rules::preview(state, p, &req(&a, "project")?, &req(&a, "event_id")?, s(&a, "rules").as_deref()).await?,
+        "merge_issues" => {
+            let issues: Vec<String> = a.get("issues").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            crate::grouping_rules::merge(state, p, &req(&a, "issue")?, &issues).await?
+        }
+        "list_issue_fingerprints" => crate::grouping_rules::fingerprints(state, p, &req(&a, "issue")?).await?,
+        "unmerge_issue" => crate::grouping_rules::unmerge(state, p, &req(&a, "issue")?, &req(&a, "fingerprint")?).await?,
         "get_release_commits" => crate::ownership::get_release_commits(state, p, &req(&a, "project")?, &req(&a, "release")?).await?,
         "create_alert_rule" => {
             crate::api::create_rule_inner(
@@ -658,6 +669,15 @@ async fn call_tool(state: &AppState, p: &Principal, name: &str, a: Value) -> Res
             let mut q: crate::feedback::SummaryParams = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid arguments: {e}")))?;
             q.project = req(&a, "project")?;
             crate::feedback::summary(state, p, q).await?
+        }
+        "list_attachments" => {
+            let mut q: crate::attachments::ListParams = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid arguments: {e}")))?;
+            q.project = req(&a, "project")?;
+            crate::attachments::list(state, p, q).await?
+        }
+        "get_attachment" => {
+            let q: crate::attachments::GetParams = serde_json::from_value(a.clone()).map_err(|e| ToolError::Failed(format!("invalid arguments: {e}")))?;
+            crate::attachments::get(state, p, &req(&a, "attachment_id")?, q).await?
         }
         // Annotations and tracking plan (data governance).
         "create_annotation" => {
@@ -899,7 +919,7 @@ pub fn tools() -> Vec<Value> {
                 ("until", until()),
                 ("interval", interval_prop()),
                 ("fill", fill_prop()),
-                ("group_by", prop("string", "Optional dimension (country, path, release, prop:<name>, lookup:<table>.<column>, ...): one series per top value")),
+                ("group_by", prop("string", "Optional dimension (country, path, release, prop:<name>, ...): one series per top value")),
                 ("limit", prop("integer", "Groups to return with group_by (default 10, max 50)")),
                 ("type", prop("string", "pageview, screen_view or custom")),
                 ("filters", filters()),
@@ -1185,7 +1205,7 @@ pub fn tools() -> Vec<Value> {
                 ("project", project()),
                 ("steps", json!({"type": "array", "minItems": 2, "maxItems": 10, "description": "Ordered steps. Each is an event name (\"signup\"), a string \"pageview|path:/pricing\", or {\"event\": \"pageview\", \"filters\": {\"path\": \"/pricing\"}}. Event names come from list_event_names.", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"event": {"type": "string"}, "filters": {"type": "object", "additionalProperties": {"type": "string"}}}, "required": ["event"]}]}})),
                 ("window", prop("string", "Max time from first to last step: 30m, 1h, 1d (default), 7d")),
-                ("breakdown", prop("string", "Optional dimension to split by, e.g. country, utm_source, os, prop:plan, lookup:<table>.<column>, or cohort:<name> (in vs not in a saved cohort)")),
+                ("breakdown", prop("string", "Optional dimension to split by, e.g. country, utm_source, os, prop:plan, or cohort:<name> (in vs not in a saved cohort)")),
                 ("identity", prop("string", "visitor (default), user (identified only) or auto")),
                 ("since", since()),
                 ("until", until()),
@@ -1423,6 +1443,60 @@ pub fn tools() -> Vec<Value> {
             false,
             false,
         ),
+        tool(
+            "get_grouping_rules",
+            "Get grouping rules",
+            "The project's grouping rules (fingerprint rules and stack trace in-app rules), parsed, with any problems.",
+            vec![("project", project())],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "set_grouping_rules",
+            "Set grouping rules",
+            "Replace the project's grouping rules; they apply to events received from now on. One rule per line. Fingerprint rule (first match wins): `<matchers> -> <part>, <part> [title=\"...\"]`, e.g. `error.type:DatabaseError error.value:\"*refused*\" -> db-down` or `function:fetch* -> {{ default }}, {{ tags.endpoint }}`. Matchers: error.type, error.value, message, function, module, path, package, app:yes|no, level, release, environment, platform, tags.<key>; values are case-insensitive globs, `!` negates. Variables: {{ default }} (the built-in fingerprint), type, value, message, function, module, path, level, release, environment, platform, tags.<key>. Stack rule (last match wins): `stack.path:**/vendor/** -app` or `stack.module:com.example.* +app`. Check with preview_grouping first. Needs a write token.",
+            vec![("project", project()), ("rules", prop("string", "The full rules text (empty clears them)"))],
+            &["project", "rules"],
+            false,
+            false,
+        ),
+        tool(
+            "preview_grouping",
+            "Preview grouping",
+            "Which issue a stored event would group into under the current rules or proposed `rules`, the matched rule, and whether that differs from its current issue. Use before set_grouping_rules.",
+            vec![("project", project()), ("event_id", prop("string", "An error event id (from list_issue_events or search_events)")), ("rules", prop("string", "Proposed rules text (default: the saved rules)"))],
+            &["project", "event_id"],
+            true,
+            false,
+        ),
+        tool(
+            "merge_issues",
+            "Merge issues",
+            "Merge other issues into `issue`: their events, comments, links and feedback move to it, counts add up, and future events with their fingerprints go to it. Merged issues get status `merged` and a `merged_into` short id. Undo per fingerprint with unmerge_issue. Needs a write token.",
+            vec![("issue", issue()), ("issues", json!({"type": "array", "items": {"type": "string"}, "description": "Issues to merge into `issue` (ids or short ids, same project)"}))],
+            &["issue", "issues"],
+            false,
+            false,
+        ),
+        tool(
+            "list_issue_fingerprints",
+            "List issue fingerprints",
+            "The fingerprints whose events make up an issue, with event counts, and which came from a merged issue (can_unmerge).",
+            vec![("issue", issue())],
+            &["issue"],
+            true,
+            false,
+        ),
+        tool(
+            "unmerge_issue",
+            "Unmerge issue",
+            "Split a merged-in fingerprint out of an issue again: its events move back to the original issue, which reopens. Get fingerprints from list_issue_fingerprints. Needs a write token.",
+            vec![("issue", issue()), ("fingerprint", prop("string", "A fingerprint with can_unmerge=true"))],
+            &["issue", "fingerprint"],
+            false,
+            false,
+        ),
         tool("comment_issue", "Comment on issue", "Add a comment to an issue, e.g. root cause analysis or a link to the fix. Needs a write token.", vec![("issue", issue()), ("body", prop("string", "Comment text (Markdown)"))], &["issue", "body"], false, false),
         tool(
             "create_alert_rule",
@@ -1602,7 +1676,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "delete_user_data",
             "Delete user data (GDPR)",
-            "Permanently delete all errors, events, sessions and feedback stored for a user id in a project (feedback is also matched by contact email when user_id is an email address). Cannot be undone. Needs a write token.",
+            "Permanently delete all errors, events, sessions, feedback and event attachments stored for a user id in a project (feedback is also matched by contact email when user_id is an email address). Cannot be undone. Needs a write token.",
             vec![("project", project()), ("user_id", prop("string", "The user id passed to identify()"))],
             &["project", "user_id"],
             false,
@@ -1676,6 +1750,36 @@ and up to 3 sample quotes (negative first). Use by=release or by=flag to see whe
                 ("limit", prop("integer", "Max buckets (default 25)")),
             ],
             &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "list_attachments",
+            "List event attachments",
+            "Files apps uploaded with error events (log tails, config, small files) and native crash minidumps, newest first. \
+Filter by event or issue. get_event and get_issue list them too; read text files with get_attachment.",
+            vec![
+                ("project", project()),
+                ("event_id", prop("string", "Error event UUID")),
+                ("issue", issue()),
+                ("kind", prop("string", "attachment or minidump")),
+                ("limit", prop("integer", "Max items (default 50, max 200)")),
+            ],
+            &["project"],
+            true,
+            false,
+        ),
+        tool(
+            "get_attachment",
+            "Read attachment",
+            "One event attachment. Text files (logs, JSON, config) come back inline in `content`; long ones are cut to max_bytes from the end \
+(part=tail, default: logs end at the crash) or the start (part=head). Binary files and minidumps return metadata and a download URL.",
+            vec![
+                ("attachment_id", prop("string", "Attachment id from get_event, get_issue or list_attachments")),
+                ("max_bytes", prop("integer", "Text bytes to return (default 65536, max 1048576)")),
+                ("part", prop("string", "tail (default) or head")),
+            ],
+            &["attachment_id"],
             true,
             false,
         ),

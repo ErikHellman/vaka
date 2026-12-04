@@ -467,6 +467,40 @@ curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"metho
 send '{"items":[{"type":"error","release":"1.0.2","exception":{"type":"TypeError","value":"x is undefined","stacktrace":[{"function":"render","filename":"app.js","lineno":12,"in_app":true},{"function":"main","filename":"app.js","lineno":2}]}}]}'
 sleep 2
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$SHORT" | j 'd["status"]')" = "open" ] || fail regression
+# Grouping rules, merge and unmerge (own project)
+GPROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-grouping\",\"platform\":\"javascript\"}")
+GSLUG=$(echo "$GPROJ" | j 'd["slug"]'); GKEY=$(echo "$GPROJ" | j 'd["ingest_key"]')
+gsend() { curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GKEY" -H 'content-type: application/json' -d "$1" >/dev/null || fail "grouping send"; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GSLUG/grouping" -d '{"rules":"nonsense here"}')" = 400 ] || fail grouping-invalid
+curl -sf "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GSLUG/grouping" -d '{"rules":"error.type:DbError error.value:\"*refused*\" -> db-down title=\"Database down\"\nstack.path:**/vendor/** -app\n"}' >/dev/null || fail grouping-set
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/grouping" | j 'len(d["parsed"]["fingerprint_rules"]) + len(d["parsed"]["stack_rules"])' | grep -qx 2 || fail grouping-get
+gsend '{"items":[
+ {"type":"error","exception":{"type":"DbError","value":"connection refused 10.0.0.1","stacktrace":[{"function":"query","filename":"db.js","in_app":true}]}},
+ {"type":"error","exception":{"type":"DbError","value":"Connection refused by pool","stacktrace":[{"function":"other","filename":"x.js","in_app":true}]}},
+ {"type":"error","exception":{"type":"VendorError","value":"v","stacktrace":[{"function":"vend","abs_path":"https://ex.com/vendor/lib.js"},{"function":"handler","filename":"app.js","lineno":3}]}},
+ {"type":"error","exception":{"type":"AlphaError","value":"a","stacktrace":[{"function":"alpha","filename":"a.js","in_app":true}]}},
+ {"type":"error","exception":{"type":"BetaError","value":"b","stacktrace":[{"function":"beta","filename":"b.js","in_app":true}]}}]}'
+sleep 2.5
+GI=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/issues?since=1h")
+gid() { echo "$GI" | j "[i['short_id'] for i in d['issues'] if i['title'].startswith('$1')][0]"; }
+DB=$(gid "Database down")
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$DB" | j 'd["times_seen"]')" = 2 ] || fail "fingerprint rule: $GI"
+echo "$GI" | j "[i['culprit'] for i in d['issues'] if i['title'].startswith('VendorError')][0]" | grep -q '^handler' || fail "stack rule: $GI"
+ALPHA=$(gid AlphaError); BETA=$(gid BetaError)
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/issues/$ALPHA/merge" -d "{\"issues\":[\"$BETA\"]}" | j 'd["times_seen"]' | grep -qx 2 || fail merge
+curl -sf "${A[@]}" "$VAKA/api/v1/issues/$BETA" | j 'd["status"] + " " + d["merged_into"]' | grep -qx "merged $ALPHA" || fail merged-into
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/issues?since=1h&status=all" | grep -q "\"$BETA\"" && fail "merged issue listed"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/issues/$BETA" -d '{"status":"resolved"}')" = 400 ] || fail merged-status-change
+gsend '{"items":[{"type":"error","exception":{"type":"BetaError","value":"b again","stacktrace":[{"function":"beta","filename":"b.js","in_app":true}]}}]}'
+sleep 2.5
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["times_seen"]')" = 3 ] || fail merge-redirect
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["title"]')" = "AlphaError: a" ] || fail merge-keeps-title
+GFP=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA/fingerprints" | j '[f["fingerprint"] for f in d["fingerprints"] if f["can_unmerge"]][0]')
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/issues/$ALPHA/unmerge" -d "{\"fingerprint\":\"$GFP\"}" | j 'd["events_moved"]' | grep -qx 2 || fail unmerge
+curl -sf "${A[@]}" "$VAKA/api/v1/issues/$BETA" | j 'd["status"] + " " + str(d["times_seen"])' | grep -qx "open 2" || fail unmerge-restored
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["times_seen"]')" = 1 ] || fail unmerge-count
+GEV=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA/events" | j 'd["events"][0]["event_id"]')
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"preview_grouping\",\"arguments\":{\"project\":\"$GSLUG\",\"event_id\":\"$GEV\",\"rules\":\"error.type:Alpha* -> {{ type }}\"}}}" | j 'd["result"]["structuredContent"]["source"] + " " + str(d["result"]["structuredContent"]["changes_issue"])' | grep -qx "rule True" || fail mcp-preview-grouping
 # User feedback
 FHOOK=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/feedback\",\"filters\":{\"linked_to_issue\":true}}" | j 'd["id"]') || fail "feedback rule"
 curl -s "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:1/x\",\"filters\":{\"sentiment\":\"angry\"}}" | grep -q 'sentiment must be' || fail "feedback filter validation"
@@ -745,6 +779,38 @@ MS=$(curl -sf "${A[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":35,\
 curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CF2" >/dev/null || fail "delete cohort sync"
 curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$GOV_SLUG/users/l-5" >/dev/null || fail "gdpr cohort sync"
 [ "$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$GOV_SLUG/cohort-syncs/$CS_ID/run" | j '(d["added"], d["removed"])')" = "(0, 0)" ] || fail "cohort sync after erasure"
+
+# Event attachments: files uploaded next to an error event, text read inline (scrubbed).
+ATT=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-attachments\",\"platform\":\"node\"}")
+ATT_KEY=$(echo "$ATT" | j 'd["ingest_key"]'); ATT_SLUG=$(echo "$ATT" | j 'd["slug"]')
+AEID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $ATT_KEY" -H 'content-type: application/json' \
+  -d "{\"items\":[{\"type\":\"error\",\"event_id\":\"$AEID\",\"user_id\":\"u-att\",\"exception\":{\"type\":\"IOError\",\"value\":\"disk full\"}}]}" >/dev/null || fail "attachment error ingest"
+sleep 2
+ALOG=$(mktemp); ABIN=$(mktemp)
+{ for i in $(seq 1 200); do echo "line $i ok"; done; echo "connecting with password=hunter2"; echo "FATAL disk full"; } > "$ALOG"
+printf 'BIN\000\001\002' > "$ABIN"
+AUP=$(curl -sf -X POST "$VAKA/ingest/v1/attachments" -H "x-vaka-key: $ATT_KEY" -F "event_id=$AEID" -F "file=@$ALOG;filename=app.log;type=text/plain" -F "file=@$ABIN;filename=../core.bin") || fail "attachment upload"
+AID=$(echo "$AUP" | j '[a for a in d["attachments"] if a["name"]=="app.log"][0]["id"]')
+echo "$AUP" | j '[a["name"] for a in d["attachments"]]' | grep -q "'core.bin'" || fail "attachment name cleaning: $AUP"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/attachments" -H "x-vaka-key: $ATT_KEY" -F "file=@$ALOG")" = 400 ] || fail "attachment without event_id"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/attachments" -F "event_id=$AEID" -F "file=@$ALOG")" = 401 ] || fail "attachment without key"
+curl -sf -X POST "$VAKA/ingest/v1/attachments" -H "x-vaka-key: $ATT_KEY" -F "event_id=$(python3 -c 'import uuid; print(uuid.uuid4())')" -F "file=@$ALOG;filename=early.log" >/dev/null || fail "attachment before event"
+AEV=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$ATT_SLUG/events/$AEID")
+[ "$(echo "$AEV" | j 'len(d["attachments"])')" = "2" ] || fail "event attachments: $AEV"
+AGET=$(curl -sf "${A[@]}" "$VAKA/api/v1/attachments/$AID?max_bytes=200")
+echo "$AGET" | j 'd["content"]' | grep -q 'FATAL disk full' || fail "attachment tail: $AGET"
+echo "$AGET" | grep -q hunter2 && fail "attachment not scrubbed: $AGET"
+[ "$(echo "$AGET" | j 'd["truncated"]')" = "True" ] || fail "attachment truncation: $AGET"
+curl -sf -D - -o /dev/null "${A[@]}" "$VAKA/api/v1/attachments/$AID/download" | grep -qi 'content-disposition: attachment' || fail "attachment download"
+AMCP=$(curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":\"get_attachment\",\"arguments\":{\"attachment_id\":\"$AID\",\"part\":\"head\",\"max_bytes\":100}}}")
+echo "$AMCP" | j 'd["result"]["structuredContent"]["content"]' | grep -q 'line 1 ok' || fail "mcp get_attachment: $AMCP"
+AISSUE=$(echo "$AEV" | j 'd["issue_id"]')
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$AISSUE" | j 'd["attachments"]["count"]')" = "2" ] || fail "issue attachments"
+curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"list_attachments\",\"arguments\":{\"project\":\"$ATT_SLUG\",\"issue\":\"$AISSUE\"}}}" | j 'len(d["result"]["structuredContent"]["attachments"])' | grep -qx 2 || fail "mcp list_attachments"
+AGD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$ATT_SLUG/users/u-att")
+[ "$(echo "$AGD" | j 'd["attachments"]')" = "2" ] || fail "gdpr attachments: $AGD"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/attachments/$AID")" = 404 ] || fail "attachment survived erasure"
 
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")

@@ -59,6 +59,19 @@ A resolved issue that receives a new event is reopened and marked as a regressio
 `regression` alerts). With `resolved_in_release`, events from releases first seen before that
 release don't count (old clients still crashing are expected).
 
+## Grouping
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/grouping` | Grouping rules text, parsed rules and problems ([grouping](grouping.md)) |
+| `PUT /projects/{p}/grouping` | `{"rules": "..."}` replaces the rules (rejected as a whole if a line is invalid) |
+| `POST /projects/{p}/grouping/preview` | `{"event_id", "rules"?}`: fingerprint, matched rule and the issue a stored event would join |
+| `POST /issues/{id}/merge` | `{"issues": ["WEB-3", ...]}` merges those issues into `{id}` |
+| `GET /issues/{id}/fingerprints` | Fingerprints in an issue with event counts; `can_unmerge` for merged-in ones |
+| `POST /issues/{id}/unmerge` | `{"fingerprint"}` moves that fingerprint's events back to its original issue |
+
+Merged issues have status `merged` and `merged_into`; `status=all` lists leave them out.
+
 ## Performance
 
 See [performance.md](performance.md) for spans and the query parameters.
@@ -346,11 +359,21 @@ See [feedback](feedback.md). Contact emails are returned to write tokens only.
 | `PATCH /feedback/{id}` | `{status?, assignee? (email or ""), sentiment?, topics?, issue? (id, short id or "")}` (write scope) |
 | `GET /feedback/{id}/attachments/{n}` | Screenshot bytes (`n` from 0) |
 
+## Event attachments
+
+Files uploaded with error events, and minidumps. See [attachments](attachments.md).
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/attachments` | List, newest first. Filters: `event_id`, `issue` (id or short id), `kind` (attachment, minidump), `limit` |
+| `GET /attachments/{id}` | Metadata; text files inline in `content`, cut to `max_bytes` (default 65536) from the end (`part=tail`, default) or start (`part=head`) |
+| `GET /attachments/{id}/download` | The bytes, as a download |
+
 ## Privacy
 
 | Method & path | Description |
 | --- | --- |
-| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions and feedback for a user id (write scope). Returns counts. Cannot be undone |
+| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions, feedback and event attachments for a user id (write scope). Returns counts. Cannot be undone |
 
 ## Monitors
 
