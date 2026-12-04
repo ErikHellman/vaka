@@ -101,6 +101,8 @@ Read (everything a read token can call):
 | `list_feedback` | User feedback with sentiment, topics and linked issue; filters for status, sentiment, topic, release, flag, issue, user, screenshots and text ([feedback](feedback.md)) |
 | `get_feedback` | One feedback item with its screenshots as images |
 | `feedback_summary` | Feedback counts by sentiment, topic, release, flag variant, day, status, platform or source, with quotes |
+| `list_attachments` | Files uploaded with error events (logs, config) and minidumps, by event or issue ([attachments](attachments.md)) |
+| `get_attachment` | One attachment; text files inline (tail or head, up to 1 MB) |
 
 Write:
 
@@ -134,7 +136,7 @@ Write:
 | `list_alert_deliveries` | Delivery log with status, attempts and optional payloads |
 | `redeliver_alert` | Send a stored delivery again |
 | `update_feedback` | Set a feedback item's status, assignee, sentiment, topics or linked issue |
-| `delete_user_data` | Delete all data for a user id in a project, including feedback (cannot be undone) |
+| `delete_user_data` | Delete all data for a user id in a project, including feedback and attachments (cannot be undone) |
 
 Read-only monitoring tools: `list_monitors` (state and uptime), `get_monitor` (recent checks and
 incidents), `list_incidents`, and `get_incident`, which answers "why is it down?" with the

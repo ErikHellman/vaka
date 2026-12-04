@@ -664,6 +664,38 @@ sleep 2
 CTRY=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GEO_SLUG/analytics/breakdown?dimension=country&since=1h")
 [ "$(echo "$CTRY" | j 'sorted(r["value"] for r in d["rows"])')" = "['SE', 'US']" ] || fail "country lookup: $CTRY"
 
+# Event attachments: files uploaded next to an error event, text read inline (scrubbed).
+ATT=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-attachments\",\"platform\":\"node\"}")
+ATT_KEY=$(echo "$ATT" | j 'd["ingest_key"]'); ATT_SLUG=$(echo "$ATT" | j 'd["slug"]')
+AEID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $ATT_KEY" -H 'content-type: application/json' \
+  -d "{\"items\":[{\"type\":\"error\",\"event_id\":\"$AEID\",\"user_id\":\"u-att\",\"exception\":{\"type\":\"IOError\",\"value\":\"disk full\"}}]}" >/dev/null || fail "attachment error ingest"
+sleep 2
+ALOG=$(mktemp); ABIN=$(mktemp)
+{ for i in $(seq 1 200); do echo "line $i ok"; done; echo "connecting with password=hunter2"; echo "FATAL disk full"; } > "$ALOG"
+printf 'BIN\000\001\002' > "$ABIN"
+AUP=$(curl -sf -X POST "$VAKA/ingest/v1/attachments" -H "x-vaka-key: $ATT_KEY" -F "event_id=$AEID" -F "file=@$ALOG;filename=app.log;type=text/plain" -F "file=@$ABIN;filename=../core.bin") || fail "attachment upload"
+AID=$(echo "$AUP" | j '[a for a in d["attachments"] if a["name"]=="app.log"][0]["id"]')
+echo "$AUP" | j '[a["name"] for a in d["attachments"]]' | grep -q "'core.bin'" || fail "attachment name cleaning: $AUP"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/attachments" -H "x-vaka-key: $ATT_KEY" -F "file=@$ALOG")" = 400 ] || fail "attachment without event_id"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/attachments" -F "event_id=$AEID" -F "file=@$ALOG")" = 401 ] || fail "attachment without key"
+curl -sf -X POST "$VAKA/ingest/v1/attachments" -H "x-vaka-key: $ATT_KEY" -F "event_id=$(python3 -c 'import uuid; print(uuid.uuid4())')" -F "file=@$ALOG;filename=early.log" >/dev/null || fail "attachment before event"
+AEV=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$ATT_SLUG/events/$AEID")
+[ "$(echo "$AEV" | j 'len(d["attachments"])')" = "2" ] || fail "event attachments: $AEV"
+AGET=$(curl -sf "${A[@]}" "$VAKA/api/v1/attachments/$AID?max_bytes=200")
+echo "$AGET" | j 'd["content"]' | grep -q 'FATAL disk full' || fail "attachment tail: $AGET"
+echo "$AGET" | grep -q hunter2 && fail "attachment not scrubbed: $AGET"
+[ "$(echo "$AGET" | j 'd["truncated"]')" = "True" ] || fail "attachment truncation: $AGET"
+curl -sf -D - -o /dev/null "${A[@]}" "$VAKA/api/v1/attachments/$AID/download" | grep -qi 'content-disposition: attachment' || fail "attachment download"
+AMCP=$(curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":\"get_attachment\",\"arguments\":{\"attachment_id\":\"$AID\",\"part\":\"head\",\"max_bytes\":100}}}")
+echo "$AMCP" | j 'd["result"]["structuredContent"]["content"]' | grep -q 'line 1 ok' || fail "mcp get_attachment: $AMCP"
+AISSUE=$(echo "$AEV" | j 'd["issue_id"]')
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$AISSUE" | j 'd["attachments"]["count"]')" = "2" ] || fail "issue attachments"
+curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":\"list_attachments\",\"arguments\":{\"project\":\"$ATT_SLUG\",\"issue\":\"$AISSUE\"}}}" | j 'len(d["result"]["structuredContent"]["attachments"])' | grep -qx 2 || fail "mcp list_attachments"
+AGD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$ATT_SLUG/users/u-att")
+[ "$(echo "$AGD" | j 'd["attachments"]')" = "2" ] || fail "gdpr attachments: $AGD"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/attachments/$AID")" = 404 ] || fail "attachment survived erasure"
+
 # GDPR
 GD=$(curl -sf "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG/users/u1")
 echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"
