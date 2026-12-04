@@ -16,6 +16,7 @@ mod geoip;
 mod flags;
 mod github;
 mod grouping;
+mod grouping_rules;
 mod ingest;
 mod insights;
 mod live;

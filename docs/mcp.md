@@ -89,6 +89,9 @@ Read (everything a read token can call):
 | `get_user_timeline` | One user's events, crashes and sessions, newest first |
 | `get_release_commits` | Commits recorded for a release, with changed files |
 | `get_ownership_rules` | The project's code ownership rules, parsed |
+| `get_grouping_rules` | The project's fingerprint and stack trace rules, parsed ([grouping](grouping.md)) |
+| `preview_grouping` | Which issue a stored event would join under the saved or proposed rules |
+| `list_issue_fingerprints` | Fingerprints that make up an issue; which can be unmerged |
 | `list_feedback` | User feedback with sentiment, topics and linked issue; filters for status, sentiment, topic, release, flag, issue, user, screenshots and text ([feedback](feedback.md)) |
 | `get_feedback` | One feedback item with its screenshots as images |
 | `list_replays` | Session replays with duration, pages, clicks, rage/dead clicks and errors; filter by issue, user, session, release, URL ([replay](replay.md)) |
@@ -114,6 +117,8 @@ Write:
 | `set_ownership_rules` | Replace the project's ownership rules (CODEOWNERS-like; see the REST docs) |
 | `link_issue` | Record a PR, ticket or commit URL on an issue (do this right after opening a fix PR) |
 | `set_code_mappings` | Replace the stack path → repository path mappings |
+| `set_grouping_rules` | Replace the grouping rules (fingerprint rules, stack trace in-app rules) |
+| `merge_issues` / `unmerge_issue` | Merge issues into one; split a merged-in fingerprint back out |
 | `apply_ownership_rules` | Re-apply ownership rules to open issues |
 | `comment_issue` | Add a Markdown comment, e.g. root cause and a link to the fix |
 | `create_monitor` / `update_monitor` / `delete_monitor` | Manage heartbeat (cron), HTTP and TLS monitors; `update_monitor` with `paused_until` pauses or resumes ([monitoring](monitoring.md)) |
@@ -149,6 +154,7 @@ releases, issues, error rate and logs around the incident's start.
 - "User user-123 reported a crash. What did they do just before it?"
 - "How much revenue did each campaign bring in last month?"
 - "How far has 2.4.0 rolled out? Is anyone still on 2.2?"
+- "These five 'connection refused' issues are the same problem. Group them as one from now on and merge the existing ones."
 - "Who probably broke checkout in 2.4.0? Look at the suspect commits on the top new issue."
 - "The nightly backup monitor is down. Why?" (uses `get_incident`).
 - "Add a heartbeat monitor for our hourly sync job and text me when it misses a run."
