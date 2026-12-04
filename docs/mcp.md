@@ -91,6 +91,9 @@ Read (everything a read token can call):
 | `get_ownership_rules` | The project's code ownership rules, parsed |
 | `list_feedback` | User feedback with sentiment, topics and linked issue; filters for status, sentiment, topic, release, flag, issue, user, screenshots and text ([feedback](feedback.md)) |
 | `get_feedback` | One feedback item with its screenshots as images |
+| `list_replays` | Session replays with duration, pages, clicks, rage/dead clicks and errors; filter by issue, user, session, release, URL ([replay](replay.md)) |
+| `get_replay` | A replay as text: summary, issues hit and the action log (clicks, typing, navigation, HTTP, console, errors) |
+| `get_replay_snapshot` | The page at a moment of a replay as an indented DOM outline (`at` = seconds, `error` or `end`) |
 | `feedback_summary` | Feedback counts by sentiment, topic, release, flag variant, day, status, platform or source, with quotes |
 
 Write:
@@ -122,7 +125,7 @@ Write:
 | `list_alert_deliveries` | Delivery log with status, attempts and optional payloads |
 | `redeliver_alert` | Send a stored delivery again |
 | `update_feedback` | Set a feedback item's status, assignee, sentiment, topics or linked issue |
-| `delete_user_data` | Delete all data for a user id in a project, including feedback (cannot be undone) |
+| `delete_user_data` | Delete all data for a user id in a project, including feedback and replays (cannot be undone) |
 
 Read-only monitoring tools: `list_monitors` (state and uptime), `get_monitor` (recent checks and
 incidents), `list_incidents`, and `get_incident`, which answers "why is it down?" with the

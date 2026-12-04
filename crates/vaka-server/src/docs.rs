@@ -30,6 +30,7 @@ pub const DOCS: &[(&str, &str)] = &[
     doc!("flags.md"),
     doc!("anomalies.md"),
     doc!("feedback.md"),
+    doc!("replay.md"),
     doc!("monitoring.md"),
     doc!("realtime.md"),
     doc!("grafana.md"),
@@ -100,6 +101,7 @@ pub fn router() -> Router<AppState> {
         .route("/docs/install/{name}", get(install_page))
         .route("/sdk/vaka.js", get(|| async { js(JS_SDK) }))
         .route("/sdk/vaka-feedback.js", get(|| async { js(JS_FEEDBACK) }))
+        .route("/sdk/vaka-replay.js", get(|| async { js(JS_REPLAY) }))
 }
 
 async fn llms(State(s): State<AppState>) -> Response {
@@ -132,6 +134,7 @@ async fn install_page(State(s): State<AppState>, Path(name): Path<String>) -> Re
 
 const JS_SDK: &str = include_str!("../../../sdks/js/dist/vaka.min.js");
 const JS_FEEDBACK: &str = include_str!("../../../sdks/js/dist/vaka-feedback.min.js");
+const JS_REPLAY: &str = include_str!("../../../sdks/js/dist/vaka-replay.min.js");
 
 fn js(body: &'static str) -> Response {
     (
