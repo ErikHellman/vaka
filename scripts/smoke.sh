@@ -796,6 +796,10 @@ HOT=$(curl -sf "${A[@]}" "$PP/hotspots?since=1h&release=1.0&transaction=GET%20/a
 [ "$(echo "$HOT" | j '(d["functions"][0]["function"], d["functions"][0]["in_app"], d["functions"][0]["self_share"], d["in_app"][0]["function"], d["in_app"][0]["line"], d["in_app"][0]["spends_time_in"])')" = "('JSON.parse', False, 0.8, 'loadOrders', 42, 'JSON.parse')" ] || fail "profile hotspots: $HOT"
 CMP=$(curl -sf "${A[@]}" "$PP/compare?base=1.0&target=1.1&transaction=GET%20/api/orders")
 [ "$(echo "$CMP" | j '(d["regressions"][0]["function"], d["regressions"][0]["new_in_target"], "loadOrders" in [i["function"] for i in d["improvements"]])')" = "('slowFormat', True, True)" ] || fail "compare profiles: $CMP"
+# Samples that only carry a trace id get the transaction of the trace's root span.
+[ "$(prof "{\"release\":\"1.2\",\"frames\":[{\"function\":\"auditTrail\",\"filename\":\"/srv/app/audit.js\"}],\"stacks\":[[0]],\"samples\":[{\"stack_id\":0,\"trace_id\":\"$PTRACE\"}]}")" = 202 ] || fail "trace-only profile"
+sleep 3
+curl -sf "${A[@]}" "$PP/hotspots?since=1h&release=1.2&transaction=GET%20/api/orders" | j 'd["functions"][0]["function"]' | grep -qx auditTrail || fail "profile transaction from trace"
 curl -sf "${A[@]}" "$PP/hotspots?since=1h&transaction=nightly-report" | j 'd["in_app"][0]["function"]' | grep -qx main.burn || fail "pprof hotspots: $(curl -sf "${A[@]}" "$PP/hotspots?since=1h&transaction=nightly-report")"
 curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PRO_SLUG/performance/breakdown?since=1h&transaction=GET%20/api/orders" | j 'd["hot_functions"]["functions"][0]["function"]' | grep -qx loadOrders || fail "span breakdown hot functions"
 PISSUE=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$PRO_SLUG/issues?since=1h" | j 'd["issues"][0]["short_id"]')

@@ -211,6 +211,29 @@ test('captureFeedback: rejected feedback throws with the status', async () => {
   assert.match(r.stdout, /status=429 vaka feedback: HTTP 429: too much feedback/);
 });
 
+test('profiler: V8 CPU profiles, samples tied to the only running root span', async () => {
+  const v = await fakeVaka();
+  const r = await runFixture('profile.mjs', v.endpoint);
+  await v.close();
+  assert.equal(r.code, 0, r.stderr);
+  const profiles = v.requests.filter((q) => q.url === '/ingest/v1/profiles').map((q) => q.body);
+  assert.ok(profiles.length >= 1, `profiles sent: ${profiles.length}`);
+  const p = profiles[0];
+  assert.equal(p.type, 'profile');
+  assert.equal(p.platform, 'node');
+  assert.equal(p.release, '1.2.3');
+  assert.equal(p.service, 'reports');
+  const all = profiles.flatMap((p) => p.samples.map((s) => ({ ...s, stack: p.stacks[s.stack_id].map((i) => p.frames[i]) })));
+  const busy = all.filter((s) => s.stack.some((f) => f.function === 'busyReport'));
+  assert.ok(busy.length > 0, 'busyReport sampled');
+  const frame = busy[0].stack.find((f) => f.function === 'busyReport');
+  assert.equal(frame.in_app, true);
+  assert.match(frame.filename, /profile\.mjs$/);
+  assert.ok(busy.some((s) => /^[0-9a-f]{32}$/.test(s.trace_id || '')), 'some samples carry the trace id');
+  assert.ok(busy.some((s) => !s.trace_id), 'samples after the span carry none');
+  for (const p of profiles) for (const s of p.samples) assert.ok(s.stack_id < p.stacks.length);
+});
+
 test('metrics: aggregated per series and sent as metric items on flush', async () => {
   const v = await fakeVaka();
   const r = await runFixture('metrics.mjs', v.endpoint);

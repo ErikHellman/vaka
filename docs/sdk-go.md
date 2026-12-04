@@ -142,6 +142,21 @@ Link it to a crash with the event id from a capture call, or to an issue by its 
 Errors the SDK sends itself mark the active span and log record with `vaka.error_captured: true`,
 so the server does not create a second error from the OTLP data.
 
+## Profiling
+
+```go
+stop, err := vaka.StartProfiler(vaka.ProfilerOptions{SampleRate: 0.1})
+if err != nil {
+	log.Print(err) // another CPU profile is already running
+}
+defer stop()
+```
+
+Records `runtime/pprof` CPU profiles in 30 s chunks and uploads them to
+`/ingest/v1/profiles/pprof`. `Middleware` runs handlers with `trace_id` and `span_id` profiler
+labels while profiling, so Vaka ties samples to the request's transaction; label other work with
+`pprof.Do(ctx, pprof.Labels("transaction", "nightly-report"), ...)`. See [profiling.md](profiling.md).
+
 ## Panics
 
 Go cannot catch panics globally, so add `defer vaka.Recover()` at the top of `main` and of each

@@ -8,6 +8,7 @@ import { defaultResource, resourceFromAttributes } from '@opentelemetry/resource
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import type { Instrumentation } from '@opentelemetry/instrumentation';
 import { currentScope } from './scope';
+import { VakaProfilerSpanProcessor } from './profiler';
 
 export interface OtelConfig {
   endpoint: string;
@@ -62,7 +63,7 @@ export function startOtel(c: OtelConfig): NodeSDK {
     resource: defaultResource().merge(resourceFromAttributes(attrs)),
     serviceName: c.serviceName,
     sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(rate) }),
-    spanProcessors: [new VakaScopeSpanProcessor(), new BatchSpanProcessor({ exporter: vakaSpanExporter(c) })],
+    spanProcessors: [new VakaScopeSpanProcessor(), new VakaProfilerSpanProcessor(), new BatchSpanProcessor({ exporter: vakaSpanExporter(c) })],
     logRecordProcessors: c.logs ? [vakaLogRecordProcessor(c)] : [],
     metricReaders: [],
     instrumentations: c.instrumentations || [new HttpInstrumentation()],

@@ -107,6 +107,9 @@ class Options:
         flags: bool = False,
         flag_properties: Optional[Mapping[str, Any]] = None,
         distinct_id: Optional[str] = None,
+        profiles_sample_rate: float = 0.0,
+        profile_interval: float = 0.01,
+        profile_chunk: float = 30.0,
         metrics_flush_interval: float = 10.0,
         debug: bool = False,
     ) -> None:
@@ -129,6 +132,9 @@ class Options:
         self.flags = flags
         self.flag_properties = dict(flag_properties or {})
         self.distinct_id = distinct_id
+        self.profiles_sample_rate = profiles_sample_rate
+        self.profile_interval = profile_interval
+        self.profile_chunk = profile_chunk
         self.metrics_flush_interval = metrics_flush_interval
         self.debug = debug or env.get("VAKA_DEBUG", "") in ("1", "true")
 
@@ -148,6 +154,7 @@ class Client:
         self._prev_excepthook: Optional[Callable[..., Any]] = None
         self._prev_threading_hook: Optional[Callable[..., Any]] = None
         self._log_handler: Any = None
+        self.profiler: Any = None
         from .metrics import Aggregator
 
         self.metrics: Optional[Aggregator] = Aggregator(self.log)
@@ -439,6 +446,9 @@ class Client:
     def close(self, timeout: float = 5.0) -> None:
         if self.closed:
             return
+        if self.profiler is not None:
+            self.profiler.stop(timeout=min(timeout, 2.0))
+            self.profiler = None
         self._metrics_stop.set()
         self.flush_metrics()
         self.end_session("exited")

@@ -40,6 +40,8 @@ class FakeVaka:
                 elif self.path.startswith("/ingest/v1/monitors/"):
                     missing = "/missing/" in self.path
                     self._reply(404 if missing else 202, {"error": "no monitor"} if missing else {"ok": True, "state": "up"})
+                elif self.path.startswith("/ingest/v1/profiles"):
+                    self._reply(202, {"accepted": 1, "rejected": []})
                 elif self.path.startswith("/ingest/otlp"):
                     self._reply(200, {}, content_type=self.headers.get("Content-Type", "application/json"), raw=b"")
                 elif status:

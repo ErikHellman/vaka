@@ -277,6 +277,26 @@ async fn process(state: &AppState, project: &ProjectInfo, item: ProfileItem, rec
         groups.sort_by(|a, b| b.1.weight.total_cmp(&a.1.weight));
         groups.truncate(MAX_ROWS_PER_PROFILE);
     }
+    // Samples that only know their trace (Go labels, SDKs with concurrent requests) get the
+    // transaction of the trace's root span.
+    let traces: Vec<String> = groups
+        .iter()
+        .filter(|g| g.0 .2.is_empty() && !g.0 .3.is_empty())
+        .map(|g| g.0 .3.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(2000)
+        .collect();
+    if !traces.is_empty() {
+        let tx_by_trace = transactions_for_traces(state, &project.id, &traces, start).await;
+        for g in groups.iter_mut() {
+            if g.0 .2.is_empty() {
+                if let Some(tx) = tx_by_trace.get(&g.0 .3) {
+                    g.0 .2 = tx.clone();
+                }
+            }
+        }
+    }
     // hash, functions, modules, files, lines, in_app
     type Stack = (String, Vec<String>, Vec<String>, Vec<String>, Vec<u32>, Vec<u8>);
     let mut stack_cache: HashMap<usize, Stack> = HashMap::new();
@@ -318,6 +338,27 @@ async fn process(state: &AppState, project: &ProjectInfo, item: ProfileItem, rec
         });
     }
     rows
+}
+
+/// Root span transaction per trace id, looked up around the profile's start time.
+async fn transactions_for_traces(state: &AppState, project_id: &str, traces: &[String], around_ms: i64) -> HashMap<String, String> {
+    let list = serde_json::to_string(traces).unwrap_or_default();
+    let rows = state
+        .ch
+        .query(
+            "SELECT trace_id, argMin(transaction, start) AS tx FROM spans WHERE project_id = {p:String} AND is_root = 1 \
+             AND start >= fromUnixTimestamp64Milli({from:Int64}) AND start < fromUnixTimestamp64Milli({to:Int64}) \
+             AND has(JSONExtract({traces:String}, 'Array(String)'), trace_id) AND transaction != '' GROUP BY trace_id",
+            &[("p", project_id.to_string()), ("from", (around_ms - 3_600_000).to_string()), ("to", (around_ms + 3_600_000).to_string()), ("traces", list)],
+        )
+        .await;
+    match rows {
+        Ok(rows) => rows.iter().map(|r| (s(&r["trace_id"]), s(&r["tx"]))).collect(),
+        Err(e) => {
+            tracing::warn!("trace transactions for profile: {e:#}");
+            HashMap::new()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
