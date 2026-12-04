@@ -221,6 +221,8 @@ time) and takes the same options:
 | `GET /projects/{p}/performance/timeseries` | Root spans (transactions): `count`, `per_minute`, `p50_ms`..`p99_ms`, `avg_ms`, `errors`, `error_rate`. With `op`, every span with that op counts (`op=db*` for database latency). Filters: `transaction`, `release`, `environment`. `group_by`: `transaction`, `op`, `release`, `environment`, `service`, `http_status` |
 | `GET /projects/{p}/sessions/timeseries` | By session start: `sessions`, `crashed`, `errored`, `users`, `crashed_users`, `crash_free_sessions`, `crash_free_users`. Filters: `release`, `environment`. `group_by`: `release`, `environment`, `platform` (default `limit` 5). Default window 7d |
 
+| `GET /projects/{p}/metrics/query` | A [custom metric](metrics.md): `value` (the `aggregate`) and `count` per bucket plus `total`. Filters: `tags=k:v,k2:v2`, `release`, `environment`. `group_by`: a tag key, `release`, `environment`. `include_traces=true` adds linked traces and issues. Catalog: `GET /projects/{p}/metrics`. Default window 24h |
+
 ```sh
 # Errors per 5 minutes for the last 6 hours, one series per top issue
 curl -H "Authorization: Bearer $VAKA_TOKEN" \

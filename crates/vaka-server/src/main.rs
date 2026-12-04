@@ -27,6 +27,7 @@ mod insights;
 mod live;
 mod maintenance;
 mod mcp;
+mod metrics;
 mod migrate_db;
 mod models;
 mod netguard;
@@ -140,6 +141,7 @@ async fn main() -> anyhow::Result<()> {
     }
     processor::spawn(state.clone(), work_rx);
     profiling::spawn(state.clone());
+    metrics::spawn(state.clone());
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
     ingest_controls::spawn_flusher(state.clone());
@@ -214,6 +216,8 @@ async fn main() -> anyhow::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
+    // Metrics are aggregated in memory: write what is buffered before exiting.
+    metrics::flush(&state).await;
     Ok(())
 }
 

@@ -22,6 +22,9 @@ vaka-sdk = { version = "0.5", features = ["tracing"] }
 | `in_app_include` | empty | Path prefixes that count as your code, e.g. `["myapp::"]`; empty means everything except std, core, alloc, tokio and similar runtime frames |
 | `flush_interval` | 5 s | Batch interval |
 | `debug` | `false` | Log SDK activity to stderr |
+| `platform` | `rust` | Platform for every item; apps set `ios`, `android`, `macos`, `windows` or `linux` so release health and analytics split by it |
+| `os_version` | none | OS version, sent with errors, events and feedback |
+| `device_model` | none | Device model, e.g. `iPhone17,1`, sent with errors, events and feedback |
 
 ## API
 

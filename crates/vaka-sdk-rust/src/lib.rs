@@ -60,6 +60,14 @@ pub struct Config {
     pub flush_interval: Duration,
     /// Print SDK diagnostics to stderr.
     pub debug: bool,
+    /// Platform sent with every item, e.g. "ios", "android", "macos", "windows" or "linux"
+    /// for an app, so release health and analytics can be split by it. Default "rust".
+    pub platform: Option<String>,
+    /// Operating system version, e.g. "18.2" or "15", sent with errors, events and feedback.
+    pub os_version: Option<String>,
+    /// Device model, e.g. "iPhone17,1" or "Pixel 10 Pro", sent with errors, events and
+    /// feedback.
+    pub device_model: Option<String>,
 }
 
 impl Default for Config {
@@ -74,6 +82,9 @@ impl Default for Config {
             in_app_include: Vec::new(),
             flush_interval: Duration::from_secs(5),
             debug: false,
+            platform: None,
+            os_version: None,
+            device_model: None,
         }
     }
 }
@@ -323,6 +334,23 @@ fn common(c: &Client) -> Map<String, Value> {
     m
 }
 
+fn platform(c: &Client) -> &str {
+    c.config.platform.as_deref().filter(|p| !p.is_empty()).unwrap_or("rust")
+}
+
+/// The `device` object for errors, events and feedback.
+fn device(c: &Client) -> Value {
+    let mut d = Map::new();
+    d.insert("os_name".into(), json!(std::env::consts::OS));
+    let fields = [("os_version", &c.config.os_version), ("model", &c.config.device_model)];
+    for (k, v) in fields {
+        if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
+            d.insert(k.into(), json!(v));
+        }
+    }
+    Value::Object(d)
+}
+
 fn session_id() -> Option<String> {
     client()?.session.lock().ok()?.as_ref().map(|s| s.id.clone())
 }
@@ -346,7 +374,7 @@ fn session_item(c: &Client, s: &Session, status: &str) -> Value {
     m.insert("timestamp".into(), json!(now_ms()));
     m.insert("duration_ms".into(), json!(s.started.elapsed().as_millis() as u64));
     m.insert("errors".into(), json!(s.errors));
-    m.insert("platform".into(), json!("rust"));
+    m.insert("platform".into(), json!(platform(c)));
     m.insert("anon_id".into(), json!(s.distinct_id));
     Value::Object(m)
 }
@@ -397,7 +425,8 @@ pub fn track(name: &str, props: &[(&str, &str)]) {
     let mut m = common(c);
     m.insert("type".into(), json!("event"));
     m.insert("name".into(), json!(name));
-    m.insert("platform".into(), json!("rust"));
+    m.insert("platform".into(), json!(platform(c)));
+    m.insert("device".into(), device(c));
     if let Some(sid) = session_id() {
         m.insert("session_id".into(), json!(sid));
         if let Ok(s) = c.session.lock() {
@@ -420,7 +449,7 @@ fn error_item(c: &Client, level: Level, handled: bool, exceptions: Vec<Value>, m
     m.insert("type".into(), json!("error"));
     m.insert("event_id".into(), json!(event_id));
     m.insert("timestamp".into(), json!(now_ms()));
-    m.insert("platform".into(), json!("rust"));
+    m.insert("platform".into(), json!(platform(c)));
     m.insert("level".into(), json!(level.as_str()));
     m.insert("handled".into(), json!(handled));
     m.insert("fatal".into(), json!(level == Level::Fatal));
@@ -434,7 +463,7 @@ fn error_item(c: &Client, level: Level, handled: bool, exceptions: Vec<Value>, m
     }
     m.insert("debug_images".into(), json!(debug_images()));
     m.insert("contexts".into(), json!({"os": {"name": std::env::consts::OS, "arch": std::env::consts::ARCH}}));
-    m.insert("device".into(), json!({"os_name": std::env::consts::OS}));
+    m.insert("device".into(), device(c));
     if let Some(sid) = session_id() {
         m.insert("session_id".into(), json!(sid));
     }
@@ -598,7 +627,7 @@ impl Span {
         let Some(c) = client() else { return };
         let mut m = common(c);
         m.insert("type".into(), json!("span"));
-        m.insert("platform".into(), json!("rust"));
+        m.insert("platform".into(), json!(platform(c)));
         m.insert("trace_id".into(), json!(self.trace_id));
         m.insert("span_id".into(), json!(self.span_id));
         if let Some(p) = &self.parent_span_id {

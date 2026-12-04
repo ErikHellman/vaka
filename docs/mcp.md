@@ -76,6 +76,8 @@ Read (everything a read token can call):
 | `analytics_timeseries` | Metrics per minute, hour, day, week, month or custom interval, optionally per dimension value |
 | `errors_timeseries` | Errors over time, optionally per issue, release, level, ... |
 | `sessions_timeseries` | Sessions and crash-free rates over time, optionally per release |
+| `list_metrics` | Custom metrics the app sends: name, kind, unit, tag keys and values, series, volume |
+| `query_metric` | One custom metric over time (sum, rate, avg, last, p50..p99, uniq, ...), split by a tag, with linked traces and issues |
 | `analytics_breakdown` | Top values of a dimension (pages, referrers, countries, browsers, events, `prop:<name>`) |
 | `top_pages` | Most visited pages |
 | `frustration_signals` | Rage and dead clicks by page and element selector (browser SDK autocapture), with issues whose errors followed the clicks in the same session |

@@ -73,6 +73,9 @@ fn capture_feedback_end_to_end() {
         environment: "test".into(),
         sessions: false,
         capture_panics: false,
+        platform: Some("ios".into()),
+        os_version: Some("18.2".into()),
+        device_model: Some("iPhone17,1".into()),
         ..Default::default()
     });
     vaka_sdk::identify(Some("user-7"));
@@ -105,7 +108,9 @@ fn capture_feedback_end_to_end() {
         assert_eq!(item["session_id"], "s-1");
         assert_eq!(item["user_id"], "user-7");
         assert_eq!(item["source"], "api");
-        assert_eq!(item["platform"], "rust");
+        assert_eq!(item["platform"], "ios");
+        assert_eq!(item["device"]["os_version"], "18.2");
+        assert_eq!(item["device"]["model"], "iPhone17,1");
         assert_eq!(item["release"], "1.2.3");
         assert_eq!(item["tags"], serde_json::json!({"tenant": "acme", "plan": "pro"}));
     }
@@ -136,5 +141,21 @@ fn capture_feedback_end_to_end() {
     match vaka_sdk::capture_feedback(vaka_sdk::Feedback { message: "again".into(), ..Default::default() }) {
         Err(vaka_sdk::FeedbackError::Status(429, m)) => assert_eq!(m, "too much feedback"),
         other => panic!("{other:?}"),
+    }
+
+    // Errors and events carry the configured platform and device too.
+    vaka_sdk::track("job_finished", &[("kind", "import")]);
+    assert!(vaka_sdk::flush(std::time::Duration::from_secs(5)));
+    let reqs = reqs.lock().unwrap();
+    let items: Vec<serde_json::Value> = reqs
+        .iter()
+        .filter(|r| r.path == "/ingest/v1/batch")
+        .flat_map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap()["items"].as_array().unwrap().clone())
+        .collect();
+    for ty in ["error", "event"] {
+        let item = items.iter().find(|i| i["type"] == ty).unwrap_or_else(|| panic!("no {ty} in {items:?}"));
+        assert_eq!(item["platform"], "ios", "{ty}");
+        assert_eq!(item["device"]["os_version"], "18.2", "{ty}");
+        assert_eq!(item["device"]["model"], "iPhone17,1", "{ty}");
     }
 }
