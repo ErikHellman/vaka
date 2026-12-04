@@ -110,7 +110,9 @@ All settings are environment variables.
 | `VAKA_GEOIP_DB` | bundled DB-IP database | Your own MaxMind or DB-IP country `.mmdb` file instead of the bundled one. It is never replaced by the update check |
 | `VAKA_GEOIP_UPDATE` | `true` | Check weekly for a newer DB-IP country database and keep it in `$VAKA_DATA_DIR/geoip/`. `false` uses only the bundled file |
 | `VAKA_GEOIP_UPDATE_URL` | `https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz` | Where the update check downloads from; `{month}` becomes `YYYY-MM`. Point it at a mirror if the server can't reach db-ip.com |
-| `VAKA_S3_BUCKET` | | Store debug files in an S3-compatible bucket (see below) |
+| `VAKA_ATTACHMENT_MAX_MB` | `10` | Largest event attachment ([attachments](attachments.md)) |
+| `VAKA_ATTACHMENT_MB_PER_HOUR` | `500` | Attachment bytes one project may upload per hour |
+| `VAKA_S3_BUCKET` | | Store debug files, screenshots and attachments in an S3-compatible bucket (see below) |
 | `VAKA_S3_ENDPOINT` | `https://s3.$REGION.amazonaws.com` | Endpoint for R2, MinIO, Garage, ... |
 | `VAKA_S3_REGION` | `us-east-1` | Signing region (`auto` for Cloudflare R2) |
 | `VAKA_S3_ACCESS_KEY_ID` / `VAKA_S3_SECRET_ACCESS_KEY` | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Credentials |

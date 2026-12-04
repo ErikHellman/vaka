@@ -322,11 +322,21 @@ See [feedback](feedback.md). Contact emails are returned to write tokens only.
 | `PATCH /feedback/{id}` | `{status?, assignee? (email or ""), sentiment?, topics?, issue? (id, short id or "")}` (write scope) |
 | `GET /feedback/{id}/attachments/{n}` | Screenshot bytes (`n` from 0) |
 
+## Event attachments
+
+Files uploaded with error events, and minidumps. See [attachments](attachments.md).
+
+| Method & path | Description |
+| --- | --- |
+| `GET /projects/{p}/attachments` | List, newest first. Filters: `event_id`, `issue` (id or short id), `kind` (attachment, minidump), `limit` |
+| `GET /attachments/{id}` | Metadata; text files inline in `content`, cut to `max_bytes` (default 65536) from the end (`part=tail`, default) or start (`part=head`) |
+| `GET /attachments/{id}/download` | The bytes, as a download |
+
 ## Privacy
 
 | Method & path | Description |
 | --- | --- |
-| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions and feedback for a user id (write scope). Returns counts. Cannot be undone |
+| `DELETE /projects/{p}/users/{user_id}` | Delete all errors, events, sessions, feedback and event attachments for a user id (write scope). Returns counts. Cannot be undone |
 
 ## Monitors
 
