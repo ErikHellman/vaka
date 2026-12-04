@@ -578,3 +578,27 @@ func TestProfiler(t *testing.T) {
 	}
 	stop2()
 }
+
+func TestProfilesAndGroups(t *testing.T) {
+	f := newFake(t)
+	c := initClient(t, f, nil)
+	ctx := vaka.WithScope(context.Background())
+	c.SetUserProperties("u1", map[string]any{"plan": "pro"})
+	c.UpdateUser("u1", vaka.ProfileUpdate{SetOnce: map[string]any{"first_plan": "free"}, Increment: map[string]float64{"logins": 1}})
+	c.Group(ctx, "company", "acme", map[string]any{"tier": "gold"})
+	c.Track(ctx, "invite_sent", nil)
+	c.Track(context.Background(), "global", nil)
+	flush(t, c)
+	users := f.byType("user")
+	if len(users) != 2 || users[0]["set"].(map[string]any)["plan"] != "pro" || users[1]["increment"].(map[string]any)["logins"] != 1.0 {
+		t.Errorf("users = %v", users)
+	}
+	g := f.byType("group")
+	if len(g) != 1 || g[0]["group_id"] != "acme" || g[0]["set"].(map[string]any)["tier"] != "gold" {
+		t.Errorf("groups = %v", g)
+	}
+	evs := f.byType("event")
+	if evs[0]["groups"].(map[string]any)["company"] != "acme" || evs[1]["groups"] != nil {
+		t.Errorf("events = %v", evs)
+	}
+}

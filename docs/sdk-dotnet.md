@@ -208,3 +208,16 @@ upload is needed.
 ## Releasing the packages
 
 See [releasing/dotnet.md](releasing/dotnet.md).
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```csharp
+VakaSdk.SetUserProperties("u_42", new Dictionary<string, object?> { ["plan"] = "pro" });
+VakaSdk.SetUserPropertiesOnce("u_42", new Dictionary<string, object?> { ["first_plan"] = "free" });
+VakaSdk.IncrementUserProperty("u_42", "seats");
+VakaSdk.Group("company", "acme", new Dictionary<string, object?> { ["tier"] = "gold" });
+VakaSdk.Track("invoice_paid", props, new Dictionary<string, string> { ["company"] = "acme" });
+```

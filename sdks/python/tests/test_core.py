@@ -130,6 +130,22 @@ def test_track(server, client):
     assert ev["anon_id"] and ev["session_id"]
 
 
+def test_profiles_and_groups(server, client):
+    vaka.set_user_properties("u1", {"plan": "pro"})
+    vaka.update_user("u1", set_once={"first_plan": "free"}, increment={"logins": 1}, unset=["trial"])
+    vaka.group("company", "acme", {"tier": "gold"})
+    vaka.track("invite_sent", groups={"company": "acme"})
+    items = server.wait_for(lambda it: it["type"] == "event" and it["name"] == "invite_sent")
+    [ev] = items
+    assert ev["groups"] == {"company": "acme"}
+    users = server.items("user")
+    assert [u["user_id"] for u in users] == ["u1", "u1"]
+    assert users[0]["set"] == {"plan": "pro"}
+    assert (users[1]["set_once"], users[1]["increment"], users[1]["unset"]) == ({"first_plan": "free"}, {"logins": 1}, ["trial"])
+    [g] = server.items("group")
+    assert (g["group_type"], g["group_id"], g["set"]) == ("company", "acme", {"tier": "gold"})
+
+
 def test_isolation_scope(server, client):
     vaka.set_tag("global", "1")
     with vaka.isolation_scope():

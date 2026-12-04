@@ -182,3 +182,16 @@ count/sum/min/max. Query them with `list_metrics` and `query_metric`; see
   `lineno`), crash site first, at most 200 per exception and 10 causes.
 
 See `sdks/jvm/sample` for a runnable example (`VAKA_KEY=... VAKA_ENDPOINT=... ./gradlew :sample:run`).
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```java
+Vaka.setUserProperties("u_42", Map.of("plan", "pro"));
+Vaka.setUserPropertiesOnce("u_42", Map.of("first_plan", "free"));
+Vaka.incrementUserProperty("u_42", "seats", 1);
+Vaka.group("company", "acme", Map.of("tier", "gold"));
+Vaka.track("invoice_paid", Map.of("amount", 49), Map.of("company", "acme"));
+```

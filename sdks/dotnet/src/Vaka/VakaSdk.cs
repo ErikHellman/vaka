@@ -148,7 +148,26 @@ public static partial class VakaSdk
     public static void SetUser(string? userId) { if (_client is not null) Current.UserId = userId; }
 
     /// <summary>Track a custom analytics event.</summary>
-    public static void Track(string name, IReadOnlyDictionary<string, object?>? props = null) => _client?.SendEvent(name, props);
+    public static void Track(string name, IReadOnlyDictionary<string, object?>? props = null) => _client?.SendEvent(name, props, null);
+
+    /// <summary>Track a custom event attributed to groups (accounts), e.g. <c>{ ["company"] = "acme" }</c>.</summary>
+    public static void Track(string name, IReadOnlyDictionary<string, object?>? props, IReadOnlyDictionary<string, string>? groups) => _client?.SendEvent(name, props, groups);
+
+    /// <summary>Set properties on a user's profile (a null value removes the property).</summary>
+    public static void SetUserProperties(string userId, IReadOnlyDictionary<string, object?> props) =>
+        _client?.SendProfile(new Dictionary<string, object?> { ["type"] = "user", ["user_id"] = userId }, "set", props);
+
+    /// <summary>Set user properties that have no value yet (for example the first plan).</summary>
+    public static void SetUserPropertiesOnce(string userId, IReadOnlyDictionary<string, object?> props) =>
+        _client?.SendProfile(new Dictionary<string, object?> { ["type"] = "user", ["user_id"] = userId }, "set_once", props);
+
+    /// <summary>Add to a numeric user property (negative subtracts).</summary>
+    public static void IncrementUserProperty(string userId, string key, double by = 1) =>
+        _client?.SendProfile(new Dictionary<string, object?> { ["type"] = "user", ["user_id"] = userId }, "increment", new Dictionary<string, object?> { [key] = by });
+
+    /// <summary>Set properties on a group (account) such as a company.</summary>
+    public static void Group(string groupType, string groupId, IReadOnlyDictionary<string, object?> props) =>
+        _client?.SendProfile(new Dictionary<string, object?> { ["type"] = "group", ["group_type"] = groupType, ["group_id"] = groupId }, "set", props);
 
     /// <summary>Change the current scope.</summary>
     public static void ConfigureScope(Action<Scope> configure) { if (_client is not null) configure(Current); }
@@ -399,13 +418,22 @@ public static partial class VakaSdk
             return id;
         }
 
-        public void SendEvent(string name, IReadOnlyDictionary<string, object?>? props)
+        public void SendEvent(string name, IReadOnlyDictionary<string, object?>? props, IReadOnlyDictionary<string, string>? groups)
         {
             var m = Common("event", Current);
             m["name"] = name;
             m["timestamp"] = NowMs();
             if (props is not null && props.Count > 0) m["props"] = props.Take(64).ToDictionary(kv => kv.Key, kv => kv.Value);
+            if (groups is not null && groups.Count > 0) m["groups"] = groups.ToDictionary(kv => kv.Key, kv => kv.Value);
             Enqueue(m);
+        }
+
+        public void SendProfile(Dictionary<string, object?> item, string op, IReadOnlyDictionary<string, object?>? values)
+        {
+            if (values is null || values.Count == 0) return;
+            item[op] = values.ToDictionary(kv => kv.Key, kv => kv.Value);
+            item["timestamp"] = NowMs();
+            Enqueue(item);
         }
 
         public async Task<VakaFlags> EvaluateFlagsAsync(string distinctId, string? userId, IReadOnlyDictionary<string, object?>? properties, CancellationToken ct)

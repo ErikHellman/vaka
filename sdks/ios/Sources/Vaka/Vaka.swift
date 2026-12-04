@@ -142,6 +142,27 @@ public enum Vaka {
         client?.identify(userId)
     }
 
+    /// Set properties on the identified user's profile, e.g. `["plan": "pro"]`. Call `identify` first.
+    public static func setUserProperties(_ props: [String: Any]) {
+        client?.updateUser("set", props)
+    }
+
+    /// Set user properties that have no value yet (e.g. the first plan). Call `identify` first.
+    public static func setUserPropertiesOnce(_ props: [String: Any]) {
+        client?.updateUser("set_once", props)
+    }
+
+    /// Add `by` to a numeric user property (negative subtracts). Call `identify` first.
+    public static func incrementUserProperty(_ key: String, by: Double = 1) {
+        client?.updateUser("increment", [key: by])
+    }
+
+    /// Attribute later events to a group (account) such as a company or workspace, and set the
+    /// group's properties. `nil` leaves the group. Not persisted: call it on each launch.
+    public static func group(_ type: String, _ id: String?, _ props: [String: Any] = [:]) {
+        client?.group(type, id, props: props)
+    }
+
     /// Set a tag on all later errors. `nil` removes it.
     public static func setTag(_ key: String, _ value: String?) {
         client?.setTag(key, value)

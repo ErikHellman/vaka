@@ -611,8 +611,11 @@ export async function withMonitor<T>(slug: string, fn: () => T | Promise<T>, mon
 // Analytics events
 // ---------------------------------------------------------------------------
 
-/** Record a custom server-side event (e.g. `track('order_paid', { amount: 49 })`). */
-export function track(name: string, props?: Props, o: { userId?: string; url?: string } = {}): void {
+/**
+ * Record a custom server-side event (e.g. `track('order_paid', { amount: 49 })`). Pass
+ * `groups: { company: 'acme' }` to attribute it to accounts.
+ */
+export function track(name: string, props?: Props, o: { userId?: string; url?: string; groups?: Record<string, string> } = {}): void {
   if (!opts || !name) return;
   const scope = currentScope();
   enqueue({
@@ -626,7 +629,48 @@ export function track(name: string, props?: Props, o: { userId?: string; url?: s
     release: opts.release,
     environment: opts.environment,
     flags: Object.keys(scope.flags).length ? { ...scope.flags } : undefined,
+    groups: o.groups && Object.keys(o.groups).length ? { ...o.groups } : undefined,
   });
+}
+
+export type ProfileValue = string | number | boolean | null;
+
+export interface ProfileUpdate {
+  /** Overwrite these properties (null removes one). */
+  set?: Record<string, ProfileValue>;
+  /** Set only properties that have no value yet. */
+  setOnce?: Record<string, ProfileValue>;
+  /** Remove these properties. */
+  unset?: string[];
+  /** Add to numeric properties (negative subtracts). */
+  increment?: Record<string, number>;
+}
+
+function profileOps(u: ProfileUpdate) {
+  return { set: u.set, set_once: u.setOnce, unset: u.unset, increment: u.increment, timestamp: new Date().toISOString() };
+}
+
+/** Update a user's profile: `updateUser('u_42', { set: { plan: 'pro' }, increment: { seats: 1 } })`. */
+export function updateUser(userId: string, update: ProfileUpdate): void {
+  if (!opts || !userId) return;
+  enqueue({ type: 'user', user_id: userId, ...profileOps(update) });
+}
+
+/** Set properties on a user's profile, e.g. `setUserProperties('u_42', { plan: 'pro' })`. */
+export function setUserProperties(userId: string, props: Record<string, ProfileValue>): void {
+  updateUser(userId, { set: props });
+}
+
+/** Set properties on a group (account), e.g. `group('company', 'acme', { tier: 'gold' })`. */
+export function group(type: string, id: string, properties: Record<string, ProfileValue>, update: Omit<ProfileUpdate, 'set'> = {}): void {
+  if (!opts || !type || !id) return;
+  enqueue({ type: 'group', group_type: type, group_id: id, ...profileOps({ ...update, set: properties }) });
+}
+
+/** Link an anonymous id the client used (mobile install id) to a user id. */
+export function identify(userId: string, anonId?: string): void {
+  if (!opts || !userId) return;
+  enqueue({ type: 'identify', user_id: userId, anon_id: anonId, timestamp: new Date().toISOString() });
 }
 
 function clean(props?: Props): Record<string, string | number | boolean> | undefined {

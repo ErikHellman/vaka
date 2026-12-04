@@ -186,6 +186,66 @@ public final class VakaClient implements AutoCloseable {
         enqueue(item);
     }
 
+    /** Tracks a custom event attributed to groups (accounts), e.g. {@code Map.of("company", "acme")}. */
+    public void track(String name, Map<String, ?> props, Map<String, String> groups) {
+        if (groups == null || groups.isEmpty()) {
+            track(name, props);
+            return;
+        }
+        Map<String, Object> item = common("event");
+        item.put("name", name);
+        Map<String, Object> p = new LinkedHashMap<>();
+        if (props != null) {
+            for (Map.Entry<String, ?> e : props.entrySet()) {
+                Object v = e.getValue();
+                if (p.size() >= 64) break;
+                p.put(e.getKey(), v instanceof Number || v instanceof Boolean || v == null ? v : String.valueOf(v));
+            }
+        }
+        item.put("props", p);
+        item.put("groups", new LinkedHashMap<>(groups));
+        enqueue(item);
+    }
+
+    private void profile(Map<String, Object> item, String op, Map<String, ?> values) {
+        if (values == null || values.isEmpty()) return;
+        item.put(op, new LinkedHashMap<>(values));
+        item.put("timestamp", System.currentTimeMillis());
+        enqueue(item);
+    }
+
+    private static Map<String, Object> userItem(String userId) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "user");
+        m.put("user_id", userId);
+        return m;
+    }
+
+    /** Sets properties on a user's profile (a null value removes the property). */
+    public void setUserProperties(String userId, Map<String, ?> props) {
+        if (userId != null) profile(userItem(userId), "set", props);
+    }
+
+    /** Sets user properties that have no value yet (e.g. the first plan). */
+    public void setUserPropertiesOnce(String userId, Map<String, ?> props) {
+        if (userId != null) profile(userItem(userId), "set_once", props);
+    }
+
+    /** Adds to a numeric user property (negative subtracts). */
+    public void incrementUserProperty(String userId, String key, double by) {
+        if (userId != null && key != null) profile(userItem(userId), "increment", Map.of(key, by));
+    }
+
+    /** Sets properties on a group (account) such as a company: {@code group("company", "acme", Map.of("tier", "gold"))}. */
+    public void group(String groupType, String groupId, Map<String, ?> props) {
+        if (groupType == null || groupId == null) return;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "group");
+        m.put("group_type", groupType);
+        m.put("group_id", groupId);
+        profile(m, "set", props);
+    }
+
     void onUncaught(Thread thread, Throwable t) {
         try {
             captureCrash(thread, t);

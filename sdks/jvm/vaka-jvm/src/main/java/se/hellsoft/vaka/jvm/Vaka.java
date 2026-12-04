@@ -130,6 +130,36 @@ public final class Vaka {
      */
     public static Metrics metrics() { return METRICS; }
 
+    /** Tracks a custom event attributed to groups (accounts), e.g. {@code Map.of("company", "acme")}. */
+    public static void track(String name, Map<String, ?> props, Map<String, String> groups) {
+        VakaClient c = current;
+        if (c != null) c.track(name, props, groups);
+    }
+
+    /** Sets properties on a user's profile. */
+    public static void setUserProperties(String userId, Map<String, ?> props) {
+        VakaClient c = current;
+        if (c != null) c.setUserProperties(userId, props);
+    }
+
+    /** Sets user properties that have no value yet. */
+    public static void setUserPropertiesOnce(String userId, Map<String, ?> props) {
+        VakaClient c = current;
+        if (c != null) c.setUserPropertiesOnce(userId, props);
+    }
+
+    /** Adds to a numeric user property. */
+    public static void incrementUserProperty(String userId, String key, double by) {
+        VakaClient c = current;
+        if (c != null) c.incrementUserProperty(userId, key, by);
+    }
+
+    /** Sets properties on a group (account). */
+    public static void group(String groupType, String groupId, Map<String, ?> props) {
+        VakaClient c = current;
+        if (c != null) c.group(groupType, groupId, props);
+    }
+
     /** Evaluates feature flags for a distinct id (blocking HTTP call, cached briefly). */
     public static Flags flags(String distinctId) { return flags(FlagRequest.forDistinctId(distinctId)); }
 

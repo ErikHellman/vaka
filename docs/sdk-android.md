@@ -174,3 +174,16 @@ vaka {
 ```
 
 See [ingest.md](ingest.md) for the wire format.
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```kotlin
+Vaka.identify("u_42")                       // also links this install's earlier anonymous events
+Vaka.setUserProperties(mapOf("plan" to "pro"))
+Vaka.setUserPropertiesOnce(mapOf("first_plan" to "free"))
+Vaka.incrementUserProperty("logins")
+Vaka.group("company", "acme", mapOf("tier" to "gold")) // later events carry the group; call on each launch
+```

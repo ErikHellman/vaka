@@ -267,3 +267,15 @@ without recording. See [flags.md](flags.md).
 
 Maintainers: see [releasing/python.md](https://github.com/ErikHellman/vaka/blob/main/docs/releasing/python.md)
 for publishing to PyPI.
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```python
+vaka.set_user_properties("u_42", {"plan": "pro"})
+vaka.update_user("u_42", set_once={"first_plan": "free"}, increment={"seats": 1})
+vaka.group("company", "acme", {"tier": "gold"})
+vaka.track("invoice_paid", {"amount": 49}, groups={"company": "acme"})
+```

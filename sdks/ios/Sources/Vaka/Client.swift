@@ -34,6 +34,7 @@ final class Client {
     // Scope: persisted on every change so a crash report can carry the state of the run that crashed.
     private var breadcrumbs: [[String: Any]] = []
     private var userId: String?
+    private var groups: [String: String] = [:]
     private var tags: [String: String]
     private var session: Session?
     private let anonId: String
@@ -363,9 +364,39 @@ final class Client {
     }
 
     func identify(_ id: String?) {
+        let ts = Date()
         q.async {
+            let changed = id != self.userId
             self.userId = id
             self.writeScope()
+            // Link this install's earlier anonymous activity to the user (identity merge).
+            if changed, let id, !id.isEmpty {
+                self.enqueue(["type": "identify", "user_id": id, "anon_id": self.anonId, "timestamp": Client.ms(ts)])
+            }
+        }
+    }
+
+    /// Profile operation (`set`, `set_once`, `increment`) for the identified user.
+    func updateUser(_ op: String, _ values: [String: Any]) {
+        let ts = Date()
+        q.async {
+            guard let u = self.userId, !values.isEmpty else { return }
+            self.enqueue(["type": "user", "user_id": u, op: Client.sanitize(values), "timestamp": Client.ms(ts)])
+        }
+    }
+
+    func group(_ type: String, _ id: String?, props: [String: Any]) {
+        let ts = Date()
+        q.async {
+            guard !type.isEmpty else { return }
+            guard let id, !id.isEmpty else {
+                self.groups[type] = nil
+                return
+            }
+            self.groups[type] = id
+            if !props.isEmpty {
+                self.enqueue(["type": "group", "group_type": type, "group_id": id, "set": Client.sanitize(props), "timestamp": Client.ms(ts)])
+            }
         }
     }
 
@@ -521,6 +552,7 @@ final class Client {
         ]
         if !props.isEmpty { item["props"] = Client.sanitize(props, limit: 64) }
         if let u = userId { item["user_id"] = u }
+        if !groups.isEmpty { item["groups"] = groups }
         if let s = session { item["session_id"] = s.id }
         return item
     }

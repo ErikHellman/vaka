@@ -240,6 +240,24 @@ class VakaClientTest {
     }
 
     @Test
+    void sendsProfilesAndGroups() {
+        start(options().sessions(false));
+        client.setUserProperties("u1", Map.of("plan", "pro"));
+        client.setUserPropertiesOnce("u1", Map.of("first_plan", "free"));
+        client.incrementUserProperty("u1", "logins", 1);
+        client.group("company", "acme", Map.of("tier", "gold"));
+        client.track("invite_sent", Map.of(), Map.of("company", "acme"));
+        client.flush(Duration.ofSeconds(5));
+        var users = transport.items("user");
+        assertEquals(3, users.size());
+        assertEquals(Map.of("plan", "pro"), users.get(0).get("set"));
+        assertEquals(Map.of("first_plan", "free"), users.get(1).get("set_once"));
+        assertEquals(1.0, ((Number) ((Map<?, ?>) users.get(2).get("increment")).get("logins")).doubleValue());
+        assertEquals(Map.of("tier", "gold"), transport.items("group").get(0).get("set"));
+        assertEquals(Map.of("company", "acme"), transport.items("event").get(0).get("groups"));
+    }
+
+    @Test
     void flagsAreEvaluatedCachedAndExposed() {
         start(options());
         transport.flagsResponse = "{\"flags\":{\"new_checkout\":\"one_page\",\"dark\":true,\"beta\":false},\"details\":{}}";

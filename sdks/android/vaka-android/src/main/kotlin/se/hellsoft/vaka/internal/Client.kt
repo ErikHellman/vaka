@@ -44,6 +44,7 @@ internal class Client(
     private val errors = ErrorBuilder(config.inAppPackages)
     private val breadcrumbs = ArrayDeque<Map<String, Any?>>()
     private val tags = LinkedHashMap(config.tags)
+    private val groups = LinkedHashMap<String, String>()
     private val feedback = feedbackDir?.let { FeedbackStore(it, MAX_PENDING_FEEDBACK, log) }
     private val metrics = MetricsAggregator(log)
 
@@ -90,8 +91,29 @@ internal class Client(
     // ---------------------------------------------------------------- public operations
 
     fun identify(id: String?) {
-        synchronized(this) { userId = id?.takeIf { it.isNotBlank() } }
+        val changed = synchronized(this) {
+            val new = id?.takeIf { it.isNotBlank() }
+            (new != userId).also { userId = new }
+        }
         store.put(mapOf(K_USER to userId))
+        // Link this install's earlier anonymous activity to the user (identity merge).
+        userId?.takeIf { changed }?.let { enqueue(linkedMapOf("type" to "identify", "user_id" to it, "anon_id" to anonId, "timestamp" to clock.now())) }
+    }
+
+    /** Sends a profile operation (`set`, `set_once`, `increment`) for the identified user. */
+    fun updateUser(op: String, values: Map<String, Any?>) {
+        val u = userId ?: return log.debug("user properties ignored: call identify() first")
+        if (values.isEmpty()) return
+        enqueue(linkedMapOf("type" to "user", "user_id" to u, op to LinkedHashMap(values), "timestamp" to clock.now()))
+    }
+
+    /** Attributes later events to a group (null id leaves it) and sets the group's properties. */
+    fun group(type: String, id: String?, props: Map<String, Any?>) {
+        if (type.isBlank()) return
+        synchronized(this) { if (id.isNullOrBlank()) groups.remove(type) else groups[type] = id }
+        if (!id.isNullOrBlank() && props.isNotEmpty()) {
+            enqueue(linkedMapOf("type" to "group", "group_type" to type, "group_id" to id, "set" to LinkedHashMap(props), "timestamp" to clock.now()))
+        }
     }
 
     fun setTag(key: String, value: String?) = synchronized(this) {
@@ -442,6 +464,7 @@ internal class Client(
         it["name"] = name
         if (props.isNotEmpty()) it["props"] = cleanProps(props)
         userId?.let { u -> it["user_id"] = u }
+        synchronized(this) { if (groups.isNotEmpty()) it["groups"] = LinkedHashMap(groups) }
     }
 
     private fun error(level: VakaLevel, fatal: Boolean, handled: Boolean, extraTags: Map<String, String> = emptyMap()): MutableMap<String, Any?> =

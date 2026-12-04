@@ -18,6 +18,7 @@ from ._api import (
     flush,
     get_client,
     get_flag,
+    group,
     identify,
     init,
     is_enabled,
@@ -28,8 +29,10 @@ from ._api import (
     set_tag,
     set_tags,
     set_user,
+    set_user_properties,
     shutdown,
     track,
+    update_user,
 )
 from ._client import Client, Options, Scope, current_scope, isolation_scope
 from ._version import __version__
@@ -50,6 +53,9 @@ __all__ = [
     "FeedbackResult",
     "add_breadcrumb",
     "set_user",
+    "set_user_properties",
+    "update_user",
+    "group",
     "identify",
     "set_tag",
     "set_tags",

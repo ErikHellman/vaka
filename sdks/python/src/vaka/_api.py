@@ -175,6 +175,54 @@ def track(name: str, props: Optional[Mapping[str, Any]] = None, **fields: Any) -
         c.track(name, props, **fields)
 
 
+def _profile_item(item: Dict[str, Any], set: Optional[Mapping[str, Any]], set_once: Optional[Mapping[str, Any]], unset: Optional[Sequence[str]], increment: Optional[Mapping[str, float]]) -> Dict[str, Any]:
+    if set:
+        item["set"] = dict(set)
+    if set_once:
+        item["set_once"] = dict(set_once)
+    if unset:
+        item["unset"] = list(unset)
+    if increment:
+        item["increment"] = dict(increment)
+    item["timestamp"] = now_ms()
+    return item
+
+
+def update_user(
+    user_id: str,
+    set: Optional[Mapping[str, Any]] = None,
+    set_once: Optional[Mapping[str, Any]] = None,
+    unset: Optional[Sequence[str]] = None,
+    increment: Optional[Mapping[str, float]] = None,
+) -> None:
+    """Update a user's profile: ``set`` overwrites (None removes), ``set_once`` only fills empty
+    properties, ``unset`` removes, ``increment`` adds to numbers."""
+    c = _client
+    if c is not None and user_id:
+        c._send(_profile_item({"type": "user", "user_id": str(user_id)}, set, set_once, unset, increment))
+
+
+def set_user_properties(user_id: str, props: Mapping[str, Any]) -> None:
+    """Set properties on a user's profile, e.g. ``set_user_properties("u_42", {"plan": "pro"})``."""
+    update_user(user_id, set=props)
+
+
+def group(
+    group_type: str,
+    group_id: str,
+    properties: Optional[Mapping[str, Any]] = None,
+    set_once: Optional[Mapping[str, Any]] = None,
+    unset: Optional[Sequence[str]] = None,
+    increment: Optional[Mapping[str, float]] = None,
+) -> None:
+    """Set properties on a group (account), e.g. ``group("company", "acme", {"tier": "gold"})``.
+    Attribute events to it with ``track(name, props, groups={"company": "acme"})``."""
+    c = _client
+    if c is not None and group_type and group_id:
+        item = {"type": "group", "group_type": group_type, "group_id": str(group_id)}
+        c._send(_profile_item(item, properties, set_once, unset, increment))
+
+
 def flush(timeout: float = 2.0) -> bool:
     """Send everything queued, waiting at most ``timeout`` seconds."""
     c = _client

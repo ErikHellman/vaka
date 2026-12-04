@@ -168,3 +168,16 @@ source context lines when the map contains `sourcesContent`.
   `componentDidCatch(error)` with `captureError(error)`.
 - **Vue**: `app.config.errorHandler = (err) => Vaka.captureError(err)`.
 - **Next.js / SSR**: call `init` in a client component or `instrumentation-client.ts`.
+
+## User profiles and groups
+
+Set properties on identified users and on groups (accounts such as companies), and attribute
+events to groups. See [user profiles and groups](people.md) for what Vaka does with them.
+
+```ts
+identify('u_42')                                  // also links this visitor's earlier anonymous events
+setUserProperties({ plan: 'pro' })
+updateUser({ setOnce: { first_plan: 'free' }, increment: { logins: 1 }, unset: ['trial_ends'] })
+group('company', 'acme', { name: 'Acme Inc', tier: 'gold' }) // later events carry groups.company
+group('company', null)                            // leave the group
+```

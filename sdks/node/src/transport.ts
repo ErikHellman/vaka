@@ -3,7 +3,7 @@ import { context } from '@opentelemetry/api';
 import { suppressTracing } from '@opentelemetry/core';
 
 export interface Item {
-  type: 'error' | 'event' | 'session' | 'span' | 'profile';
+  type: 'error' | 'event' | 'session' | 'span' | 'profile' | 'user' | 'group' | 'identify';
   [k: string]: unknown;
 }
 
