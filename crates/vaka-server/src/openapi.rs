@@ -45,6 +45,8 @@ fn core_spec() -> Value {
             "/api/v1/projects/{p}/releases/compare": {"get": op("Compare two releases", &[p, ("base", "query", true), ("target", "query", true)], None)},
             "/api/v1/projects/{p}/releases/{version}/commits": {"get": op("Commits recorded for a release", &[p, ("version", "path", true)], None), "put": op("Replace a release's commits (for suspect commits)", &[p, ("version", "path", true)], Some("{repository?: url, commits: [{sha, message?, author_name?, author_email?, timestamp?, files?: [path]}]}"))},
             "/api/v1/projects/{p}/ownership": {"get": op("Code ownership rules", &[p], None), "put": op("Replace code ownership rules", &[p], Some("{rules: string}"))},
+            "/api/v1/projects/{p}/ingest/settings": {"get": op("Inbound filters, sample rates and spike protection", &[p], None), "patch": op("Change ingest settings (each part given replaces only its fields)", &[p], Some("{filters?: object, sample_rates?: object, spike_protection?: object}"))},
+            "/api/v1/projects/{p}/ingest/stats": {"get": op("Accepted and dropped items per type and outcome", &[p, ("since", "query", false), ("until", "query", false), ("interval", "query", false)], None)},
             "/api/v1/projects/{p}/grouping": {"get": op("Grouping rules (fingerprint and stack trace rules)", &[p], None), "put": op("Replace grouping rules", &[p], Some("{rules: string}"))},
             "/api/v1/projects/{p}/grouping/preview": {"post": op("Which issue a stored event would group into under the saved or proposed rules", &[p], Some("{event_id: string, rules?: string}"))},
             "/api/v1/issues/{id}/merge": {"post": op("Merge other issues into this one", &[id], Some("{issues: string[]}"))},

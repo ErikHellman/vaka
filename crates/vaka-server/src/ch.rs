@@ -330,6 +330,18 @@ PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, name, timestamp)
 TTL timestamp + toIntervalDay(retention_days);
 
+CREATE TABLE IF NOT EXISTS ingest_outcomes (
+    timestamp DateTime64(3, 'UTC'),
+    project_id LowCardinality(String),
+    item_type LowCardinality(String),
+    outcome LowCardinality(String),
+    reason LowCardinality(String),
+    n UInt64
+) ENGINE = SummingMergeTree(n)
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (project_id, timestamp, item_type, outcome, reason)
+TTL toDateTime(timestamp) + toIntervalDay(90);
+
 ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_operation LowCardinality(String) DEFAULT '';
 ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_provider LowCardinality(String) DEFAULT '';
 ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_model LowCardinality(String) DEFAULT '';
