@@ -55,8 +55,62 @@ App starts: send a root span with op `app.start.cold` (process start to first fr
 Common filters: `since` (default 24h), `until`, `environment`, `release`, `transaction`, `limit`.
 `op` filters accept a trailing `*` for a prefix (`http.*`).
 
+## Database, HTTP, cache and queue insights
+
+These read child spans and follow OpenTelemetry semantic conventions, so OTLP traces work without
+extra setup. `transaction` limits them to the traces of one transaction.
+
+| REST (`/api/v1/projects/{p}/...`) | MCP | What it answers |
+| --- | --- | --- |
+| `performance/db-queries` | `db_queries` | Queries by normalized statement (literals become `?`): count, calls per trace, avg/p50/p95, total time, share of database time, errors, slowest trace (`query`, `system`, `sort`: total, count, p95, avg, per_trace, errors) |
+| `performance/http-dependencies` | `http_dependencies` | Outbound calls by host or route: count, p50/p95, total time, failure rate (5xx or error), 4xx count, calls per trace (`group_by`: host or route, `host`) |
+| `performance/caches` | `cache_stats` | Reads, writes, hits, misses, hit rate, read latency and item size per key pattern (`user:42:profile` groups as `user:*:profile`) |
+| `performance/queues` | `queue_stats` | Per destination: published, processed, failures, processing p95, wait before processing (avg/p95), retries, backlog growth |
+
+What the spans need:
+
+| Insight | op | Attributes |
+| --- | --- | --- |
+| Database | `db` or `db.*` (OTLP spans with `db.system` map to `db`) | `db.query.text` or `db.statement` (else the span name), `db.system.name` or `db.system` |
+| HTTP | `http.client` | Host from `server.address`, `url.full` or `http.url`; a name like `GET https://api.example.com/x` works too |
+| Cache | `cache.get`, `cache.put` (any `cache.*`) | `cache.key`, `cache.hit` (true/false), `cache.item_size` (bytes), `cache.system` |
+| Queue | `queue.publish`, `queue.process` (OTLP producer/consumer spans with `messaging.system` map to these) | `messaging.destination.name`, `messaging.system`, optional `messaging.message.receive.latency` (ms) and `messaging.message.retry.count` |
+
+Wait time is `messaging.message.receive.latency` when set, else the time from the publish span to a
+process span that is its child in the same trace.
+
 Web Vitals ratings follow web.dev: LCP good up to 2500 ms and poor above 4000; INP 200/500 ms;
 CLS 0.1/0.25; FCP 1800/3000 ms; TTFB 800/1800 ms.
+
+## Performance issues
+
+Vaka scans new spans every minute (about 90 seconds after they end) and turns known anti-patterns
+into issues of kind `performance`. They live with error issues: short ids, status, assignment,
+`Fixes <ID>` in commits, alerts (`new_issue` and `regression` rules fire for them; filter with
+`"issue_kind": "performance"` or `"error"`). Their level is `warning`.
+
+| Detector | Matches | Grouped by |
+| --- | --- | --- |
+| `n_plus_one_db` | The same normalized query 5+ times under one parent span, 50 ms or more in total | Transaction + query |
+| `n_plus_one_http` | The same host and route 5+ times under one parent span, 100 ms or more in total | Transaction + host and route |
+| `slow_db_query` | A SELECT (or WITH) query of 1 s or more | Transaction + query |
+| `consecutive_http` | 3+ HTTP calls (100 ms+ each) one after another under one parent, where running them in parallel would save 300 ms or more | Transaction + routes |
+| `render_blocking_asset` | A `resource.*` span with `resource.render_blocking_status: blocking` that took a third or more of the page's FCP (`fcp` measurement on the `pageload` or `web.vitals` span) | Page + asset URL (content hashes become `*`) |
+| `main_thread_io` | `file.*`, `db`, `http.client`, `serialize*`, `json.*`, `xml.*`, `io.*` or `image.decode*` spans of 16 ms or more on the main thread (`thread.name: main`, or `thread.main` / `blocked_main_thread: true`) | Transaction + op and name |
+
+Each trace that matches is one occurrence: `list_issue_events` lists occurrences (trace id,
+span count, total time, evidence such as `could_save_ms`), `get_issue` adds the detector, the
+offending query or URL, a fix suggestion and the latest occurrence's spans, and `get_fix_context`
+returns the same with a suggested branch and commit trailer. A trace counts once per detector,
+so scans never double count.
+
+Run the detectors on demand with `detect_performance_issues` (MCP) or
+`POST /api/v1/projects/{p}/performance/issues/detect` with `{since?, until?, dry_run?}`. A dry run
+(the default) only reports findings; `dry_run: false` creates issues and needs a write token. Set
+`VAKA_PERF_ISSUES=off` to turn off the background scan.
+
+The JavaScript SDK sends the spans the browser detectors need (render-blocking resources and FCP on
+the page load). Mobile and backend SDKs can set `thread.name` on spans for main-thread detection.
 
 ## Regression alerts
 

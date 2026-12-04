@@ -385,6 +385,9 @@ fn slim_frame(f: &Value, index: usize) -> Value {
 /// Everything an agent needs to fix an issue, in one response.
 pub async fn fix_context(state: &AppState, p: &Principal, id: &str) -> QResult<Value> {
     let issue = crate::query::get_issue(state, p, id).await?;
+    if issue["kind"] == "performance" {
+        return Ok(crate::perfissues::fix_context(&issue));
+    }
     let ev = &issue["latest_event"];
     let short = issue["short_id"].as_str().unwrap_or("").to_string();
     let mut exceptions = Vec::new();
