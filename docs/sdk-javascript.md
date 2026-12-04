@@ -88,6 +88,20 @@ after `vaka.js`, with `data-button`, `data-position`, `data-crash-prompt`, `data
 `data-ask-email`, `data-accent` and `data-auto="false"`. Add `data-vaka-mask` to elements that
 must not appear in screenshots. See [feedback](feedback.md).
 
+## Session replay
+
+A separate module records the page for [session replay](replay.md) (about 26 KB gzipped). By
+default only sessions with an error are uploaded, all text and inputs are masked and media is
+blocked; the project must have replay enabled.
+
+```ts
+import { startReplay } from '@hellsoft/vaka-browser/replay';
+
+startReplay({ sessionSampleRate: 0.05 }); // also record 5% of all sessions in full
+```
+
+Script tag: `<script defer src="{{ENDPOINT}}/sdk/vaka-replay.js"></script>` after `vaka.js`.
+
 ## Source maps
 
 Build with source maps and upload them per release with the `@hellsoft/vaka-bundler-plugin` package

@@ -48,6 +48,8 @@ pub async fn project_json(state: &AppState, proj: &ProjectInfo, include_keys: bo
         "retention_days": proj.retention_days,
         "scrub_enabled": proj.scrub_enabled,
         "scrub_fields": proj.scrub_fields,
+        "replay_enabled": proj.replay_enabled,
+        "replay_retention_days": proj.replay_retention_days,
     });
     if include_keys {
         v["ingest_keys"] = json!(crate::projects::ingest_keys(state, &proj.id).await?);
