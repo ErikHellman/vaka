@@ -468,6 +468,40 @@ curl -sf "${M[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"metho
 send '{"items":[{"type":"error","release":"1.0.2","exception":{"type":"TypeError","value":"x is undefined","stacktrace":[{"function":"render","filename":"app.js","lineno":12,"in_app":true},{"function":"main","filename":"app.js","lineno":2}]}}]}'
 sleep 2
 [ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$SHORT" | j 'd["status"]')" = "open" ] || fail regression
+# Grouping rules, merge and unmerge (own project)
+GPROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"$SLUG-grouping\",\"platform\":\"javascript\"}")
+GSLUG=$(echo "$GPROJ" | j 'd["slug"]'); GKEY=$(echo "$GPROJ" | j 'd["ingest_key"]')
+gsend() { curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $GKEY" -H 'content-type: application/json' -d "$1" >/dev/null || fail "grouping send"; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GSLUG/grouping" -d '{"rules":"nonsense here"}')" = 400 ] || fail grouping-invalid
+curl -sf "${A[@]}" -X PUT "$VAKA/api/v1/projects/$GSLUG/grouping" -d '{"rules":"error.type:DbError error.value:\"*refused*\" -> db-down title=\"Database down\"\nstack.path:**/vendor/** -app\n"}' >/dev/null || fail grouping-set
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/grouping" | j 'len(d["parsed"]["fingerprint_rules"]) + len(d["parsed"]["stack_rules"])' | grep -qx 2 || fail grouping-get
+gsend '{"items":[
+ {"type":"error","exception":{"type":"DbError","value":"connection refused 10.0.0.1","stacktrace":[{"function":"query","filename":"db.js","in_app":true}]}},
+ {"type":"error","exception":{"type":"DbError","value":"Connection refused by pool","stacktrace":[{"function":"other","filename":"x.js","in_app":true}]}},
+ {"type":"error","exception":{"type":"VendorError","value":"v","stacktrace":[{"function":"vend","abs_path":"https://ex.com/vendor/lib.js"},{"function":"handler","filename":"app.js","lineno":3}]}},
+ {"type":"error","exception":{"type":"AlphaError","value":"a","stacktrace":[{"function":"alpha","filename":"a.js","in_app":true}]}},
+ {"type":"error","exception":{"type":"BetaError","value":"b","stacktrace":[{"function":"beta","filename":"b.js","in_app":true}]}}]}'
+sleep 2.5
+GI=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/issues?since=1h")
+gid() { echo "$GI" | j "[i['short_id'] for i in d['issues'] if i['title'].startswith('$1')][0]"; }
+DB=$(gid "Database down")
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$DB" | j 'd["times_seen"]')" = 2 ] || fail "fingerprint rule: $GI"
+echo "$GI" | j "[i['culprit'] for i in d['issues'] if i['title'].startswith('VendorError')][0]" | grep -q '^handler' || fail "stack rule: $GI"
+ALPHA=$(gid AlphaError); BETA=$(gid BetaError)
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/issues/$ALPHA/merge" -d "{\"issues\":[\"$BETA\"]}" | j 'd["times_seen"]' | grep -qx 2 || fail merge
+curl -sf "${A[@]}" "$VAKA/api/v1/issues/$BETA" | j 'd["status"] + " " + d["merged_into"]' | grep -qx "merged $ALPHA" || fail merged-into
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$GSLUG/issues?since=1h&status=all" | grep -q "\"$BETA\"" && fail "merged issue listed"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X PATCH "$VAKA/api/v1/issues/$BETA" -d '{"status":"resolved"}')" = 400 ] || fail merged-status-change
+gsend '{"items":[{"type":"error","exception":{"type":"BetaError","value":"b again","stacktrace":[{"function":"beta","filename":"b.js","in_app":true}]}}]}'
+sleep 2.5
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["times_seen"]')" = 3 ] || fail merge-redirect
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["title"]')" = "AlphaError: a" ] || fail merge-keeps-title
+GFP=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA/fingerprints" | j '[f["fingerprint"] for f in d["fingerprints"] if f["can_unmerge"]][0]')
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/issues/$ALPHA/unmerge" -d "{\"fingerprint\":\"$GFP\"}" | j 'd["events_moved"]' | grep -qx 2 || fail unmerge
+curl -sf "${A[@]}" "$VAKA/api/v1/issues/$BETA" | j 'd["status"] + " " + str(d["times_seen"])' | grep -qx "open 2" || fail unmerge-restored
+[ "$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA" | j 'd["times_seen"]')" = 1 ] || fail unmerge-count
+GEV=$(curl -sf "${A[@]}" "$VAKA/api/v1/issues/$ALPHA/events" | j 'd["events"][0]["event_id"]')
+curl -sf "${A[@]}" -H 'accept: application/json, text/event-stream' -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"preview_grouping\",\"arguments\":{\"project\":\"$GSLUG\",\"event_id\":\"$GEV\",\"rules\":\"error.type:Alpha* -> {{ type }}\"}}}" | j 'd["result"]["structuredContent"]["source"] + " " + str(d["result"]["structuredContent"]["changes_issue"])' | grep -qx "rule True" || fail mcp-preview-grouping
 # User feedback
 FHOOK=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:$HOOK_PORT/feedback\",\"filters\":{\"linked_to_issue\":true}}" | j 'd["id"]') || fail "feedback rule"
 curl -s "${A[@]}" -X POST "$VAKA/api/v1/alert-rules" -d "{\"project\":\"$SLUG\",\"trigger\":\"new_feedback\",\"channel\":\"webhook\",\"target\":\"http://127.0.0.1:1/x\",\"filters\":{\"sentiment\":\"angry\"}}" | grep -q 'sentiment must be' || fail "feedback filter validation"

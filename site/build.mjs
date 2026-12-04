@@ -17,6 +17,7 @@ const nav = [
   ['MCP server', 'mcp'],
   ['REST API', 'api'],
   ['CLI', 'cli'],
+  ['Issue grouping', 'grouping'],
   ['Alerts', 'alerts'],
   ['Monitoring', 'monitoring'],
   ['Real-time', 'realtime'],
