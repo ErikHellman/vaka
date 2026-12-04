@@ -4,3 +4,5 @@ dist/vaka.mjs
 dist/vaka.cjs
 dist/feedback.mjs
 dist/feedback.cjs
+dist/replay.mjs
+dist/replay.cjs

@@ -98,6 +98,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/projects/{p}/feedback/summary", get(feedback_summary))
         .route("/api/v1/feedback/{id}", get(get_feedback).patch(update_feedback))
         .route("/api/v1/feedback/{id}/attachments/{n}", get(feedback_attachment))
+        .route("/api/v1/projects/{p}/replays", get(list_replays))
+        .route("/api/v1/projects/{p}/replays/{id}", get(get_replay))
+        .route("/api/v1/projects/{p}/replays/{id}/snapshot", get(replay_snapshot))
+        .route("/api/v1/projects/{p}/replays/{id}/events", get(replay_events))
+        .route("/api/v1/projects/{p}/replays/{id}/segments/{n}", get(replay_segment))
         .route("/api/v1/projects/{p}/attachments", get(list_attachments))
         .route("/api/v1/attachments/{id}", get(get_attachment))
         .route("/api/v1/attachments/{id}/download", get(download_attachment))
@@ -184,8 +189,60 @@ async fn feedback_attachment(State(s): State<AppState>, p: Principal, Path((id, 
         .into_response())
 }
 
+async fn list_replays(State(s): State<AppState>, p: Principal, Path(project): Path<String>, Query(q): Query<crate::replay::ListParams>) -> J {
+    Ok(Json(crate::replay::list(&s, &p, &project, q).await?))
+}
+
+async fn get_replay(State(s): State<AppState>, p: Principal, Path((project, id)): Path<(String, String)>, Query(q): Query<crate::replay::GetParams>) -> J {
+    Ok(Json(crate::replay::get(&s, &p, &project, &id, q).await?))
+}
+
+#[derive(Deserialize)]
+struct SnapshotQuery {
+    at: Option<String>,
+    max_chars: Option<i64>,
+}
+
+async fn replay_snapshot(State(s): State<AppState>, p: Principal, Path((project, id)): Path<(String, String)>, Query(q): Query<SnapshotQuery>) -> J {
+    Ok(Json(crate::replay::snapshot(&s, &p, &project, &id, q.at.as_deref(), q.max_chars).await?))
+}
+
+/// All rrweb events of a replay as one JSON array, for players (read-write access).
+async fn replay_events(
+    State(s): State<AppState>,
+    p: Principal,
+    headers: axum::http::HeaderMap,
+    Path((project, id)): Path<(String, String)>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let body = crate::replay::events_json(&s, &p, &project, &id).await?;
+    let gzip_ok = headers.get(axum::http::header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("gzip"));
+    let ct = (axum::http::header::CONTENT_TYPE, "application/json");
+    let cache = (axum::http::header::CACHE_CONTROL, "private, max-age=300");
+    Ok(if gzip_ok {
+        ([ct, cache, (axum::http::header::CONTENT_ENCODING, "gzip"), (axum::http::header::VARY, "accept-encoding")], crate::replay::gzip(&body)).into_response()
+    } else {
+        ([ct, cache, (axum::http::header::VARY, "accept-encoding")], body).into_response()
+    })
+}
+
+/// One stored segment: a gzipped JSON array of rrweb events (read-write access).
+async fn replay_segment(State(s): State<AppState>, p: Principal, Path((project, id, n)): Path<(String, String, u32)>) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let body = crate::replay::segment_raw(&s, &p, &project, &id, n).await?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/json"),
+            (axum::http::header::CONTENT_ENCODING, "gzip"),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 /// Feature names clients (such as the Grafana plugin) can probe for in `GET /me`.
-pub const CAPABILITIES: &[&str] = &["stream", "analytics_group_by", "errors_timeseries", "performance_timeseries", "sessions_timeseries", "interval_durations", "fill"];
+pub const CAPABILITIES: &[&str] = &["stream", "analytics_group_by", "errors_timeseries", "performance_timeseries", "sessions_timeseries", "interval_durations", "fill", "replays"];
 
 async fn me(p: Principal) -> J {
     let mut v = match p {
@@ -438,6 +495,8 @@ pub struct UpdateProject {
     pub retention_days: Option<i64>,
     pub scrub_enabled: Option<bool>,
     pub scrub_fields: Option<String>,
+    pub replay_enabled: Option<bool>,
+    pub replay_retention_days: Option<i64>,
 }
 
 /// Lower-cases and validates a project platform.
@@ -453,13 +512,22 @@ pub fn check_platform(platform: &str) -> QResult<String> {
 /// can fix a wrong platform); retention and scrubbing are instance settings and need an admin.
 pub async fn update_project_inner(s: &AppState, p: &Principal, project: &str, req: UpdateProject) -> QResult<Value> {
     let proj = query::project_for(s, p, project).await?;
-    let admin_only = req.retention_days.is_some() || req.scrub_enabled.is_some() || req.scrub_fields.is_some();
+    let admin_only = req.retention_days.is_some()
+        || req.scrub_enabled.is_some()
+        || req.scrub_fields.is_some()
+        || req.replay_enabled.is_some()
+        || req.replay_retention_days.is_some();
     if !p.can_write(&proj.id) || (admin_only && !p.is_admin()) {
         return Err(ApiError::forbidden());
     }
     if let Some(d) = req.retention_days {
         if !(1..=3650).contains(&d) {
             return Err(ApiError::bad("retention_days must be between 1 and 3650"));
+        }
+    }
+    if let Some(d) = req.replay_retention_days {
+        if !(1..=365).contains(&d) {
+            return Err(ApiError::bad("replay_retention_days must be between 1 and 365"));
         }
     }
     let name = match req.name.as_deref().map(str::trim) {
@@ -469,18 +537,24 @@ pub async fn update_project_inner(s: &AppState, p: &Principal, project: &str, re
     let platform = req.platform.as_deref().map(check_platform).transpose()?;
     sqlx::query(
         "UPDATE projects SET name = COALESCE($1, name), platform = COALESCE($2, platform), retention_days = COALESCE($3, retention_days), \
-         scrub_enabled = COALESCE($4, scrub_enabled), scrub_fields = COALESCE($5, scrub_fields) WHERE id = $6",
+         scrub_enabled = COALESCE($4, scrub_enabled), scrub_fields = COALESCE($5, scrub_fields), \
+         replay_enabled = COALESCE($6, replay_enabled), replay_retention_days = COALESCE($7, replay_retention_days) WHERE id = $8",
     )
     .bind(name)
     .bind(&platform)
     .bind(req.retention_days)
     .bind(req.scrub_enabled.map(|b| b as i64))
     .bind(req.scrub_fields)
+    .bind(req.replay_enabled.map(|b| b as i64))
+    .bind(req.replay_retention_days)
     .bind(&proj.id)
     .execute(&s.db)
     .await?;
     crate::projects::invalidate_cache(s).await;
-    let detail = platform.map(|pl| format!("platform={pl}")).unwrap_or_default();
+    let mut detail = platform.map(|pl| format!("platform={pl}")).unwrap_or_default();
+    if let Some(on) = req.replay_enabled {
+        detail = format!("{detail} replay_enabled={on}").trim().to_string();
+    }
     crate::auth::audit(s, &p.label(), "update_project", &proj.id, &detail).await;
     let proj = query::project_for(s, p, &proj.id).await?;
     query::project_json(s, &proj, true).await

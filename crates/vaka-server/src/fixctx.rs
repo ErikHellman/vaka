@@ -401,6 +401,13 @@ pub async fn fix_context(state: &AppState, p: &Principal, id: &str) -> QResult<V
         exceptions.push(json!({"type": e["type"], "value": e["value"], "frames_total": all.len(), "in_app_frames": in_app,
             "top_frames": if in_app.is_empty() { all.iter().take(10).enumerate().map(|(i, f)| slim_frame(f, i)).collect::<Vec<_>>() } else { vec![] }}));
     }
+    let replay = match (ev["project_id"].as_str().or(issue["project_id"].as_str()), ev["event_id"].as_str()) {
+        (Some(pid), Some(eid)) => {
+            let ts = ev["timestamp"].as_str().and_then(|t| crate::util::parse_timestamp(&json!(t))).unwrap_or(0);
+            crate::replay::for_error(state, pid, ev["session_id"].as_str().unwrap_or(""), eid, ts).await
+        }
+        _ => None,
+    };
     let crumbs: Vec<Value> = ev["breadcrumbs"].as_array().map(|b| b.iter().rev().take(20).rev().cloned().collect()).unwrap_or_default();
     let title = issue["title"].as_str().unwrap_or("");
     let links = issue["links"].clone();
@@ -410,6 +417,9 @@ pub async fn fix_context(state: &AppState, p: &Principal, id: &str) -> QResult<V
         format!("Put `Fixes {short}` in the commit message; when the release's commits are sent to Vaka (`vaka releases set-commits`) the issue is resolved in that release."),
         format!("After opening a PR, record it with link_issue (issue {short}, url) so other agents don't duplicate the work."),
     ];
+    if replay.is_some() {
+        next.insert(1, "A session replay covers this error: replay.repro_steps are the user's last steps; get_replay_snapshot (at=\"error\") shows the page when it failed.".to_string());
+    }
     if !open_prs.is_empty() {
         next.insert(0, format!("A pull request is already linked ({}); check it before starting new work.", open_prs[0]["url"].as_str().unwrap_or("")));
     }
@@ -431,6 +441,7 @@ pub async fn fix_context(state: &AppState, p: &Principal, id: &str) -> QResult<V
         "comments": issue["comments"].as_array().map(|c| c.iter().rev().take(5).rev().cloned().collect::<Vec<_>>()).unwrap_or_default(),
         "timeline_before_crash": issue.get("timeline_before_crash").cloned().unwrap_or(Value::Null),
         "user_feedback": issue["feedback"],
+        "replay": replay.unwrap_or(Value::Null),
         "suggested": {
             "branch": format!("vaka/{}-{}", short.to_lowercase(), slugify(title, 40)),
             "commit_trailer": format!("Fixes {short}"),

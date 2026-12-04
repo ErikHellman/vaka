@@ -1083,7 +1083,7 @@ mod tests {
     }
 
     fn proj(id: &str) -> ProjectInfo {
-        ProjectInfo { id: id.into(), slug: id.into(), name: id.into(), platform: "node".into(), retention_days: 30, scrub_enabled: true, scrub_fields: String::new() }
+        ProjectInfo { id: id.into(), slug: id.into(), name: id.into(), platform: "node".into(), retention_days: 30, scrub_enabled: true, scrub_fields: String::new(), replay_enabled: false, replay_retention_days: 30 }
     }
 
     #[test]
