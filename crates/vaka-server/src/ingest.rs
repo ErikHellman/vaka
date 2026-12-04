@@ -938,6 +938,7 @@ fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx)
     let ty = match e.name.as_str() {
         "pageview" => "pageview",
         "screen_view" => "screen_view",
+        n if crate::autocapture::is_autocapture(n) => "autocapture",
         _ => "custom",
     };
     let q = |k: &str| query.get(k).cloned().unwrap_or_default();

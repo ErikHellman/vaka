@@ -4,6 +4,7 @@ mod alerts;
 mod anomalies;
 mod api;
 mod auth;
+mod autocapture;
 mod ch;
 mod cohorts;
 mod config;

@@ -72,6 +72,7 @@ Read (everything a read token can call):
 | `sessions_timeseries` | Sessions and crash-free rates over time, optionally per release |
 | `analytics_breakdown` | Top values of a dimension (pages, referrers, countries, browsers, events, `prop:<name>`) |
 | `top_pages` | Most visited pages |
+| `frustration_signals` | Rage and dead clicks by page and element selector (browser SDK autocapture), with issues whose errors followed the clicks in the same session |
 | `list_event_names` | Event catalog: names, counts and property keys (use before funnels) |
 | `analytics_funnel` | Conversion through 2 to 10 ordered steps within a window, with optional breakdown |
 | `analytics_retention` | Day or week cohorts by first start event, and who came back |
