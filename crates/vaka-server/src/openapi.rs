@@ -18,7 +18,7 @@ pub fn spec() -> Value {
     let p = ("p", "path", true);
     let id = ("id", "path", true);
     let since = ("since", "query", false);
-    json!({
+    let mut spec = json!({
         "openapi": "3.1.0",
         "info": {"title": "Vaka integration API", "version": env!("CARGO_PKG_VERSION"), "description": "Query crashes, release health and analytics; triage issues. Authenticate with `Authorization: Bearer <api token>`. `p` is a project slug or id; issues accept ids or short ids like WEB-12. Times accept relative values (30m, 24h, 7d) or RFC 3339."},
         "servers": [{"url": "/"}],
@@ -119,5 +119,9 @@ pub fn spec() -> Value {
             "/api/v1/feedback/{id}": {"get": op("One feedback item (id or short id like WEB-F3) with context", &[id], None), "patch": op("Triage feedback", &[id], Some("{status?, assignee?, sentiment?, topics?, issue?}"))},
             "/api/v1/feedback/{id}/attachments/{n}": {"get": op("Screenshot bytes", &[id, ("n", "path", true)], None)},
         }
-    })
+    });
+    for (path, v) in crate::agents::openapi_paths(p, op) {
+        spec["paths"][path] = v;
+    }
+    spec
 }

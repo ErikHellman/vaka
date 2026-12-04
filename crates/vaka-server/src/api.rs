@@ -19,6 +19,7 @@ type J = QResult<Json<Value>>;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(crate::agents::router())
         .route("/api/v1/me", get(me))
         .route("/api/v1/projects", get(list_projects).post(create_project))
         .route("/api/v1/projects/{p}", get(get_project).patch(update_project))

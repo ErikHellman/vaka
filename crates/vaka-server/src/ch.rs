@@ -305,6 +305,19 @@ CREATE TABLE IF NOT EXISTS monitor_checks (
 PARTITION BY toYYYYMM(timestamp)
 ORDER BY (project_id, monitor_id, timestamp)
 TTL toDateTime(timestamp) + toIntervalDay(retention_days);
+
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_operation LowCardinality(String) DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_provider LowCardinality(String) DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_model LowCardinality(String) DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_input_tokens UInt64 DEFAULT 0;
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_output_tokens UInt64 DEFAULT 0;
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_cached_tokens UInt64 DEFAULT 0;
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_tool String DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_agent String DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS ai_conversation String DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS mcp_method LowCardinality(String) DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS mcp_target String DEFAULT '';
+ALTER TABLE spans ADD COLUMN IF NOT EXISTS mcp_session String DEFAULT '';
 "#;
 
 /// Per-query budget for reads: `VAKA_CH_MAX_EXECUTION_SECS` (default 60) and

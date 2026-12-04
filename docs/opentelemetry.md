@@ -6,6 +6,7 @@ so backend services in Java, Go, Python, .NET, Node, Ruby or Rust need no Vaka S
 | What you send | Where it goes |
 | --- | --- |
 | Spans | Performance: transactions, slow endpoints, traces and release comparisons ([performance.md](performance.md)) |
+| `gen_ai.*` and `mcp.*` spans | AI agent runs, tool failures, token usage and cost, MCP server traffic ([ai-agents.md](ai-agents.md)) |
 | Span `exception` events | Errors, grouped into issues, with the trace id and a parsed stack trace |
 | Log records | The logs store (search with REST or the `search_logs` MCP tool), shown on their trace |
 | ERROR and FATAL log records | Errors too (the log body is the message, or `exception.*` attributes when present) |

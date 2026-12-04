@@ -214,7 +214,17 @@ pub fn trace_items(req: &Value) -> Vec<Value> {
                 };
                 let method = first(&a, &["http.request.method", "http.method"]);
                 let status_code = first(&a, &["http.response.status_code", "http.status_code"]).and_then(|s| s.parse::<u16>().ok());
-                let op = if method.is_some() && kind == "server" {
+                let mcp = a.contains_key("mcp.method.name") || first(&a, &["rpc.system"]).is_some_and(|s| s.eq_ignore_ascii_case("mcp"));
+                let gen_ai = first(&a, &["gen_ai.operation.name"]).map(|o| format!("gen_ai.{}", o.to_lowercase()));
+                let op = if mcp {
+                    if kind == "client" {
+                        "mcp.client"
+                    } else {
+                        "mcp.server"
+                    }
+                } else if let Some(g) = gen_ai.as_deref() {
+                    g
+                } else if method.is_some() && kind == "server" {
                     "http.server"
                 } else if method.is_some() && kind == "client" {
                     "http.client"

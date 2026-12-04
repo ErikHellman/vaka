@@ -56,6 +56,12 @@ Read (everything a read token can call):
 | `search_logs` | Search OpenTelemetry logs by text, severity, trace, service and release |
 | `span_breakdown` | Where a transaction's time goes, by child span |
 | `compare_release_performance` | p95 and Web Vitals regressions between two releases |
+| `agent_runs` | AI agent runs (one per trace with model calls): duration, agents, models, tool calls and errors, tokens, cost ([ai-agents.md](ai-agents.md)) |
+| `get_agent_run` | One agent run as a readable transcript of agent, model, tool and MCP steps |
+| `tool_failures` | Agent tool calls by tool: calls, errors, error rate, p50/p95, error types, example trace |
+| `llm_usage` | Model tokens and cost by model, agent, provider, operation, release, service or environment, optionally over time |
+| `mcp_server_summary` | MCP server traffic per method and tool / resource / prompt: calls, errors, latency, sessions |
+| `get_ai_settings` | Prompt capture setting and model prices |
 | `get_code_mappings` | How stack paths map to repository paths |
 | `list_issue_events` | Recent individual events for an issue |
 | `get_event` | One event in full |
@@ -99,6 +105,7 @@ Write:
 | --- | --- |
 | `create_project` | Create a project and its ingest key (all-project write token) |
 | `update_project` | Rename a project or change its platform (write token for the project) |
+| `update_ai_settings` | Set model prices for cost; admins can turn prompt/completion capture on |
 | `create_flag` / `update_flag` / `delete_flag` | Create, roll out, kill or retarget a feature flag |
 | `create_experiment` | Save a flag + goal experiment |
 | `create_cohort` / `delete_cohort` | Save or remove a behavioral cohort (usable as `{"cohort": name}` in any analytics filter) |

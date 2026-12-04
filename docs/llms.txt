@@ -58,6 +58,14 @@ For trends over time (when did it start, did the fix work, latency per hour) use
 (`group_by=issue` or `release`), `performance_timeseries` and `sessions_timeseries` (crash-free rate per
 release over time).
 
+## AI agents and MCP servers
+
+Agents and MCP servers instrumented with OpenTelemetry GenAI spans (or Vaka's helpers) send to the
+normal OTLP endpoint. "What did the agent do / why did it fail?": `agent_runs` → `get_agent_run`
+(transcript of model and tool calls). "Which tools fail?": `tool_failures`. "What does it cost?":
+`llm_usage` (`group_by` model or agent; set prices with `update_ai_settings`). MCP server health:
+`mcp_server_summary`. Prompt text is not stored unless an admin enables `capture_content`.
+
 ## Feature flags and experiments
 
 `list_flags`, `create_flag`, `update_flag` (rollout, kill switch, forced variant). "Is the new
@@ -91,6 +99,7 @@ filter to any analytics tool, or `breakdown: "cohort:<name>"` to a funnel.
 - [Feature flags and experiments]({{ENDPOINT}}/docs/flags.md)
 - [Anomaly detection and scheduled digests]({{ENDPOINT}}/docs/anomalies.md)
 - [OpenTelemetry: OTLP traces and logs from any backend]({{ENDPOINT}}/docs/opentelemetry.md)
+- [AI agents and MCP servers: runs, tool failures, token usage and cost]({{ENDPOINT}}/docs/ai-agents.md)
 - [Privacy, retention, user deletion]({{ENDPOINT}}/docs/privacy.md)
 - [Self-hosting: Docker Compose, configuration, backups]({{ENDPOINT}}/docs/self-hosting.md)
 - [Deploy on Fly.io]({{ENDPOINT}}/docs/deploy-fly.md)

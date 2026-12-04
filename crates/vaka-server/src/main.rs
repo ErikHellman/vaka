@@ -1,5 +1,6 @@
 #![recursion_limit = "512"]
 mod admin;
+mod agents;
 mod alerts;
 mod anomalies;
 mod api;
@@ -139,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
     feedback::spawn_worker(state.clone());
     s3::spawn_startup_sync(state.clone());
     geoip::spawn_updater(state.clone());
+    agents::spawn_settings_loader(state.clone());
 
     let ingest_cors = CorsLayer::new()
         .allow_origin(Any)

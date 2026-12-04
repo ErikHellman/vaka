@@ -26,6 +26,7 @@ const nav = [
   ['Anomalies and digests', 'anomalies'],
   ['User feedback', 'feedback'],
   ['OpenTelemetry', 'opentelemetry'],
+  ['AI agents and MCP', 'ai-agents'],
   ['Privacy', 'privacy'],
   ['Ingest protocol', 'ingest'],
   ['SDK: JavaScript', 'sdk-javascript'],
