@@ -224,7 +224,7 @@ pub fn stats(events: &[Value]) -> Stats {
     s
 }
 
-fn segment_path(state: &AppState, project_id: &str, replay_id: &str, segment: u32) -> String {
+pub(crate) fn segment_path(state: &AppState, project_id: &str, replay_id: &str, segment: u32) -> String {
     format!("{}/replays/{project_id}/{replay_id}/{segment:05}.json.gz", state.config.artifact_dir())
 }
 

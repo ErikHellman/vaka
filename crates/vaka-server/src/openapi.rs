@@ -35,7 +35,7 @@ fn core_spec() -> Value {
         "paths": {
             "/api/v1/me": {"get": op("Who am I (token or user)", &[], None)},
             "/api/v1/projects": {"get": op("List projects", &[], None), "post": op("Create project", &[], Some("{name, platform, slug?}"))},
-            "/api/v1/projects/{p}": {"get": op("Get project", &[p], None), "patch": op("Update project settings (admin)", &[p], Some("{name?, retention_days?, scrub_enabled?, scrub_fields?, replay_enabled?, replay_retention_days?, file_retention?}"))},
+            "/api/v1/projects/{p}": {"get": op("Get project", &[p], None), "patch": op("Update project settings (admin)", &[p], Some("{name?, retention_days?, scrub_enabled?, scrub_fields?, replay_enabled?, replay_retention_days?, file_retention?}")), "delete": op("Delete project and all its data permanently (admin user; ?confirm=<slug> required)", &[p], None)},
             "/api/v1/projects/{p}/keys": {"post": op("Create ingest key (admin)", &[p], None)},
             "/api/v1/projects/{p}/issues": {"get": op("List issues", &[p, ("status", "query", false), ("query", "query", false), ("release", "query", false), ("environment", "query", false), since, ("sort", "query", false), ("limit", "query", false)], None)},
             "/api/v1/projects/{p}/events": {"get": op("Search error events", &[p, ("query", "query", false), ("level", "query", false), ("release", "query", false), ("environment", "query", false), ("user_id", "query", false), ("exception_type", "query", false), since, ("until", "query", false), ("limit", "query", false)], None)},

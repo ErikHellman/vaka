@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/ui/projects", post(create_project))
         .route("/ui/projects/{slug}", get(project_page).post(update_project))
         .route("/ui/projects/{slug}/keys", post(project_keys))
+        .route("/ui/projects/{slug}/delete", get(delete_project_page).post(delete_project))
         .route("/ui/projects/{slug}/issues/{id}", get(issue_page).post(issue_action))
         .route("/ui/projects/{slug}/feedback", get(feedback_page))
         .route("/ui/projects/{slug}/monitors", get(monitors_page))
@@ -133,6 +134,13 @@ pre{background:var(--surface-2);padding:12px 14px;border-radius:var(--r-control)
 .thumb{width:72px;height:48px;object-fit:cover;border-radius:8px}.shot{max-width:100%;border-radius:var(--r-control);margin:8px 0;box-shadow:var(--shadow)}
 .strip{display:inline-flex;gap:2px;vertical-align:middle}.strip i{display:inline-block;width:5px;height:14px;border-radius:3px;background:var(--surface-3)}.strip i.ok{background:var(--ok)}.strip i.bad{background:var(--danger)}
 .msg{white-space:pre-wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r-pill);padding:.45rem 1rem;font-weight:700;background:var(--surface-2);color:var(--fg);text-decoration:none;transition:background var(--dur-1) ease}.btn:hover{background:var(--surface-3)}
+.panel .card.danger-zone{border-color:color-mix(in srgb,var(--danger) 45%,var(--line))}.danger-zone h3{margin:0 0 .2rem;color:var(--danger)}.danger-zone p{margin:0}.danger-zone button{flex:none;white-space:nowrap}
+.split{justify-content:space-between;flex-wrap:nowrap}@media (max-width:760px){.split{flex-wrap:wrap}}
+.steps{font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--danger);margin:0 0 .3rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:.6rem 0 1rem}.stat{background:var(--surface-2);border-radius:var(--r-control);padding:.55rem .8rem}
+.stat b{display:block;font-size:1.15rem;font-weight:800}.stat span{color:var(--muted);font-size:.85rem}
+.confirm-input{width:100%;max-width:360px;font-family:var(--mono)}
 @keyframes rise{from{opacity:0;transform:translateY(calc(12px*var(--move))) scale(calc(1 - .03*var(--move)))}}
 "#;
 
@@ -624,7 +632,148 @@ async fn project_page(State(s): State<AppState>, headers: HeaderMap, Path(slug):
             h2 { "Install" }
             div.card { pre { (md) } }
         }
+        @if user.is_admin() {
+            h2 { "Danger zone" }
+            div.card.danger-zone { div.row.split {
+                div {
+                    h3 { "Delete this project" }
+                    p.muted { "Permanently removes the project, its ingest keys and every error, event, session, replay, attachment and debug file stored for it." }
+                }
+                form method="get" action=(format!("/ui/projects/{}/delete", p.slug)) { button.danger type="submit" { "Delete project…" } }
+            } }
+        }
     })
+}
+
+fn fmt_count(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Deleting a project takes two confirmations: step 1 shows what will be lost and asks the
+/// admin to continue; step 2 asks them to type the project's slug. The POST checks the slug.
+async fn delete_project_page(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, axum::extract::Query(q): Q) -> Response {
+    let user = require_user!(s, headers);
+    if !user.is_admin() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(Some(p)) = crate::projects::find(&s, &slug).await else { return back("/ui", "error:Project not found") };
+    let base = format!("/ui/projects/{}", p.slug);
+    let confirm_step = q.get("step").map(String::as_str) == Some("confirm");
+    let flash = flash_of(&q);
+    if !confirm_step {
+        let impact = match crate::project_delete::impact(&s, &p).await {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::warn!("counting data for {}: {e:#}", p.slug);
+                return back(&base, "error:Could not count the project's data. Try again.");
+            }
+        };
+        let stats: [(u64, &str); 11] = [
+            (impact.issues as u64, "issues"),
+            (impact.errors, "error events"),
+            (impact.events, "analytics events"),
+            (impact.sessions, "sessions"),
+            (impact.spans + impact.logs, "spans and logs"),
+            (impact.replays, "session replays"),
+            (impact.feedback as u64, "feedback reports"),
+            (impact.attachments as u64, "attachments"),
+            (impact.debug_files as u64, "debug files"),
+            (impact.monitors as u64, "monitors"),
+            (impact.flags as u64 + impact.alert_rules as u64, "flags and alert rules"),
+        ];
+        return page("Delete project", Some(&user), flash.as_deref(), html! {
+            p.steps { "Step 1 of 2" }
+            h1 { "Delete " (p.name) "?" }
+            div.card.danger-zone {
+                p { "Deleting " strong { (p.name) } " " span.badge { (p.slug) } " permanently removes the project and everything stored for it:" }
+                div.stats { @for (n, label) in &stats { div.stat { b { (fmt_count(*n)) } span { (label) } } } }
+                p.muted { "Its ingest keys stop working right away, so apps still sending data to it will be rejected. Project-scoped API tokens, monitors, alert rules, export schedules and cohort syncs are removed too. This can't be undone." }
+                div.row style="margin-top:1rem" {
+                    form method="get" action=(format!("{base}/delete")) {
+                        input type="hidden" name="step" value="confirm";
+                        button.danger type="submit" { "I understand, continue" }
+                    }
+                    a.btn href=(base) { "Cancel" }
+                }
+            }
+        });
+    }
+    page("Delete project", Some(&user), flash.as_deref(), html! {
+        p.steps { "Step 2 of 2" }
+        h1 { "Confirm deletion of " (p.name) }
+        div.card.danger-zone {
+            form method="post" action=(format!("{base}/delete")) {
+                p { label for="confirm" { "To confirm, type " code { (p.slug) } " below. All of the project's data will be deleted permanently." } }
+                p { input #confirm .confirm-input name="confirm" required autocomplete="off" autocapitalize="off" spellcheck="false" pattern=(regex_escape(&p.slug)) title=(format!("Type {} to confirm", p.slug)); }
+                div.row {
+                    button.danger type="submit" { "Delete this project permanently" }
+                    a.btn href=(base) { "Cancel" }
+                }
+            }
+        }
+    })
+}
+
+/// Escape a slug for an HTML `pattern` attribute. Browsers compile it with the `v` flag, where
+/// only syntax characters may be escaped outside a class, so `-` stays as it is.
+fn regex_escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if !"^$\\.*+?()[]{}|/".contains(c) {
+            out.push(c);
+        } else {
+            out.push('\\');
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct DeleteForm {
+    confirm: String,
+}
+
+async fn delete_project(State(s): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Form(f): Form<DeleteForm>) -> Response {
+    let user = require_user!(s, headers);
+    if !user.is_admin() || !same_origin(&s, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(Some(p)) = crate::projects::find(&s, &slug).await else { return back("/ui", "error:Project not found") };
+    let again = format!("/ui/projects/{}/delete?step=confirm", p.slug);
+    if f.confirm.trim() != p.slug {
+        return back(&again, "error:The text you typed did not match the project slug. Nothing was deleted.");
+    }
+    match crate::project_delete::delete(&s, &p, &user.label()).await {
+        Ok(d) => back(
+            "/ui",
+            &format!(
+                "Deleted project {} with {} issues, {} error events, {} analytics events and {} files.",
+                d.name,
+                fmt_count(d.deleted.issues as u64),
+                fmt_count(d.deleted.errors),
+                fmt_count(d.deleted.events),
+                fmt_count(d.files_deleted)
+            ),
+        ),
+        Err(e) => {
+            tracing::error!("deleting project {}: {e:#}", p.slug);
+            let msg = if crate::readonly::requested() {
+                format!("error:{}.", crate::readonly::MESSAGE)
+            } else {
+                "error:Deleting the project failed part-way. Its ingest keys are revoked; run the deletion again to finish it.".into()
+            };
+            back(&again, &msg)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1710,5 +1859,24 @@ pub async fn send_email(s: &AppState, to: &str, subject: &str, text: &str) -> bo
             tracing::warn!("email delivery failed: {e}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_get_thousands_separators() {
+        assert_eq!(fmt_count(0), "0");
+        assert_eq!(fmt_count(999), "999");
+        assert_eq!(fmt_count(1000), "1,000");
+        assert_eq!(fmt_count(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn slug_pattern_is_valid_for_the_v_flag() {
+        assert_eq!(regex_escape("my-app-2"), "my-app-2");
+        assert_eq!(regex_escape("a.b(c)"), "a\\.b\\(c\\)");
     }
 }

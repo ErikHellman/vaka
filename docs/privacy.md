@@ -85,6 +85,19 @@ is recorded in the audit log. Data sent without `identify` is not linked to a us
 looked up per person. [Custom metrics](metrics.md) carry no user ids (set members are stored only
 as one-way hashes), so there is nothing per person to delete in them.
 
+## Deleting a project
+
+An admin can delete a project from its page in the admin UI (**Danger zone**). It takes two
+confirmations: the first page shows how much data will go, the second asks for the project's slug.
+Deletion revokes the ingest keys first, then removes every error, event, session, span, log,
+replay, metric and profile row in ClickHouse, the project's files (debug files, attachments,
+feedback screenshots, replays, exports) on disk and in S3, and finally its metadata: issues,
+releases, alert rules, monitors, flags, cohorts, project-scoped API tokens and settings. If it
+fails part-way the project is still listed, so it can be run again. The audit log keeps a record.
+
+Admin users can also call `DELETE /api/v1/projects/{p}?confirm={p}` with their session; API tokens
+and the MCP server cannot delete projects. Files already exported elsewhere are not touched.
+
 ## Where data lives
 
 Everything stays on your server: ClickHouse for events, SQLite or Postgres for metadata, and the

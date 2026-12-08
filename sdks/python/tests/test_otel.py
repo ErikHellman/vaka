@@ -29,7 +29,10 @@ def test_otel_exports_spans_and_logs(server):
     tracer = tp.get_tracer("test")
     log = logging.getLogger("billing.jobs")
     log.setLevel(logging.INFO)
-    from opentelemetry.sdk._logs import LoggingHandler
+    try:
+        from opentelemetry.sdk._logs import LoggingHandler
+    except ImportError:  # opentelemetry-sdk >= 1.46
+        from opentelemetry.instrumentation.logging.handler import LoggingHandler
 
     handler = LoggingHandler(logger_provider=lp)
     log.addHandler(handler)

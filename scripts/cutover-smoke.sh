@@ -17,6 +17,7 @@ TOKEN=$(curl -sf -b "$JAR" -X POST "$VAKA/api/v1/tokens" -H 'content-type: appli
 A=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json')
 PROJ=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d '{"name":"cutover","platform":"javascript"}')
 KEY=$(echo "$PROJ" | j 'd["ingest_key"]')
+CSLUG=$(echo "$PROJ" | j 'd["slug"]')
 ING=(-H "x-vaka-key: $KEY" -H 'content-type: application/json')
 
 echo "== 1. copy while live"
@@ -30,6 +31,7 @@ curl -sf "$VAKA/health" | grep -q '"read_only":true' || fail "health does not sh
 R=$(curl -s -w ' %{http_code}' "${A[@]}" -X POST "$VAKA/api/v1/projects" -d '{"name":"blocked","platform":"go"}')
 echo "$R" | grep -q 'read-only' || fail "project creation not refused clearly: $R"
 echo "$R" | grep -q ' 503$' || fail "expected 503: $R"
+[ "$(code -b "$JAR" -X DELETE "$VAKA/api/v1/projects/$CSLUG?confirm=$CSLUG")" = 503 ] || fail "project deletion must be refused in read-only mode"
 [ "$(code "${ING[@]}" -X POST "$VAKA/ingest/v1/batch" -d '{"items":[{"type":"event","name":"pageview","url":"https://ex.com/"}]}')" = 202 ] || fail "events must keep flowing"
 H=$(curl -s -D - -o /dev/null "${ING[@]}" -X POST "$VAKA/ingest/v1/batch" -d '{"items":[{"type":"error","message":"boom"}]}')
 echo "$H" | grep -q ' 503' || fail "error items must get a retryable 503: $H"

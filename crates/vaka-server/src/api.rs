@@ -22,7 +22,7 @@ pub fn router() -> Router<AppState> {
         .merge(crate::agents::router())
         .route("/api/v1/me", get(me))
         .route("/api/v1/projects", get(list_projects).post(create_project))
-        .route("/api/v1/projects/{p}", get(get_project).patch(update_project))
+        .route("/api/v1/projects/{p}", get(get_project).patch(update_project).delete(delete_project))
         .route("/api/v1/projects/{p}/keys", post(create_key))
         .route("/api/v1/projects/{p}/keys/{key}", delete(revoke_key))
         .route("/api/v1/projects/{p}/issues", get(list_issues))
@@ -625,6 +625,27 @@ pub async fn update_project_inner(s: &AppState, p: &Principal, project: &str, re
 
 async fn update_project(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Json(req): Json<UpdateProject>) -> J {
     Ok(Json(update_project_inner(&s, &p, &id, req).await?))
+}
+
+#[derive(Deserialize)]
+struct DeleteProjectQuery {
+    /// Must equal the project's slug: a guard against deleting the wrong project.
+    confirm: Option<String>,
+}
+
+/// Permanently delete a project and all its data. Admin users only (never tokens), and the
+/// caller must repeat the slug in `?confirm=`.
+async fn delete_project(State(s): State<AppState>, p: Principal, Path(id): Path<String>, Query(q): Query<DeleteProjectQuery>) -> J {
+    let proj = query::project_for(&s, &p, &id).await?;
+    require_admin(&p)?;
+    if q.confirm.as_deref() != Some(proj.slug.as_str()) {
+        return Err(ApiError::bad(format!("to delete this project, repeat its slug: ?confirm={}", proj.slug)));
+    }
+    if crate::readonly::requested() {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, crate::readonly::MESSAGE.into()));
+    }
+    let out = crate::project_delete::delete(&s, &proj, &p.label()).await?;
+    Ok(Json(serde_json::to_value(out).map_err(anyhow::Error::from)?))
 }
 
 async fn create_key(State(s): State<AppState>, p: Principal, Path(id): Path<String>) -> J {
