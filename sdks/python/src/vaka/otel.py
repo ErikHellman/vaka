@@ -130,7 +130,15 @@ def setup(
     logger_provider = None
     if logs:
         from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-        from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+        try:
+            from opentelemetry.sdk._logs import LoggerProvider
+        except ImportError:  # pragma: no cover - module renamed in newer SDKs
+            from opentelemetry.sdk.logs import LoggerProvider  # type: ignore[no-redef]
+        try:
+            from opentelemetry.sdk._logs import LoggingHandler  # type: ignore[attr-defined]
+        except ImportError:
+            # opentelemetry-sdk 1.46 moved the handler to opentelemetry-instrumentation-logging.
+            from opentelemetry.instrumentation.logging.handler import LoggingHandler  # type: ignore[no-redef]
         from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 
         logger_provider = LoggerProvider(resource=res)
@@ -147,8 +155,7 @@ def setup(
             import warnings
 
             with warnings.catch_warnings():
-                # Newer SDKs point to opentelemetry-instrumentation-logging; the SDK handler
-                # still works and avoids another dependency.
+                # SDKs before 1.46 deprecate their own handler; it still works there.
                 warnings.simplefilter("ignore", DeprecationWarning)
                 handler = LoggingHandler(level=log_level, logger_provider=logger_provider)
             handler.addFilter(_DropVakaInternal())
