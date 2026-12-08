@@ -49,6 +49,7 @@ mod perfissues;
 mod processor;
 mod profiling;
 mod product;
+mod project_delete;
 mod projects;
 mod query;
 mod ratelimit;

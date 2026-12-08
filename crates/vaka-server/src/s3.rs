@@ -220,7 +220,7 @@ impl S3 {
 use crate::state::AppState;
 
 /// Object key for a local artifact path: the path relative to the artifact directory.
-fn artifact_key(state: &AppState, s3: &S3, path: &str) -> Option<String> {
+pub(crate) fn artifact_key(state: &AppState, s3: &S3, path: &str) -> Option<String> {
     let root = state.config.artifact_dir();
     let rel = path.strip_prefix(&root)?.trim_start_matches('/');
     (!rel.is_empty()).then(|| s3.key_for(&format!("artifacts/{rel}")))

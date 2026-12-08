@@ -150,7 +150,7 @@ impl ClickHouse {
 
 /// ClickHouse schema. Every table carries `retention_days`, set per row from the
 /// project's setting at ingest time, and a TTL that drops rows when they expire.
-const SCHEMA: &str = r#"
+pub(crate) const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS errors (
     event_id UUID,
     project_id LowCardinality(String),

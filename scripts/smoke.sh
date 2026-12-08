@@ -1183,4 +1183,39 @@ echo "$GD" | j 'd["errors"]' | grep -q 1 || fail "gdpr: $GD"
 [ "$(echo "$GD" | j 'd["feedback"]')" = "1" ] || fail "gdpr feedback: $GD"
 [ "$(echo "$GD" | j 'd["replays"]')" = "1" ] || fail "gdpr replays: $GD"
 if [ -n "${ARTIFACT_DIR:-}" ]; then ! ls "$ARTIFACT_DIR"/replays/*/"$RID" >/dev/null 2>&1 || fail "replay files left after erasure"; fi
+
+# Project deletion: the admin UI asks twice (impact summary, then type the slug); the API needs
+# an admin user (tokens never) and ?confirm=<slug>. Deletes rows everywhere and the files.
+PID=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG" | j 'd["id"]')
+ch_rows() { # total rows for the project across ClickHouse tables (needs CH_URL, CH_DB)
+  local n=0 t
+  for t in errors sessions events spans logs replay_segments identities profile_ops ingest_outcomes; do
+    n=$((n + $(curl -sf "$CH_URL/?database=$CH_DB" -H "X-ClickHouse-User: ${CH_USER:-vaka}" -H "X-ClickHouse-Key: ${CH_PASSWORD:-vaka}" \
+      --data-binary "SELECT count() FROM $t WHERE project_id = '$1'")))
+  done
+  echo $n
+}
+if [ -n "${CH_URL:-}" ]; then [ "$(ch_rows "$PID")" -gt 0 ] || fail "no ClickHouse rows before delete"; fi
+DEL1=$(curl -sf -b "$JAR" "$VAKA/ui/projects/$SLUG/delete") || fail "delete step 1"
+echo "$DEL1" | grep -q "Step 1 of 2" || fail "delete step 1 page"
+echo "$DEL1" | grep -q "error events" || fail "delete impact summary"
+curl -sf -b "$JAR" "$VAKA/ui/projects/$SLUG/delete?step=confirm" | grep -q "Step 2 of 2" || fail "delete step 2 page"
+curl -sf -b "$JAR" "$VAKA/ui/projects/$SLUG" | grep -q "Danger zone" || fail "danger zone"
+LOC=$(curl -s -o /dev/null -w '%{redirect_url}' -b "$JAR" -X POST "$VAKA/ui/projects/$SLUG/delete" -d "confirm=not-$SLUG")
+echo "$LOC" | grep -q "step=confirm&flash=error" || fail "wrong confirmation accepted: $LOC"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -H "Origin: https://evil.example" -X POST "$VAKA/ui/projects/$SLUG/delete" -d "confirm=$SLUG")" = 403 ] || fail "cross-site delete"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" -X DELETE "$VAKA/api/v1/projects/$SLUG?confirm=$SLUG")" = 403 ] || fail "token deleted a project"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -X DELETE "$VAKA/api/v1/projects/$SLUG")" = 400 ] || fail "delete without confirm"
+curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG" >/dev/null || fail "project gone before confirmation"
+LOC=$(curl -s -o /dev/null -w '%{redirect_url}' -b "$JAR" -X POST "$VAKA/ui/projects/$SLUG/delete" -d "confirm=$SLUG")
+echo "$LOC" | grep -q "/ui?flash=Deleted" || fail "delete: $LOC"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "${A[@]}" "$VAKA/api/v1/projects/$SLUG")" = 404 ] || fail "project still there"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $KEY" -H 'content-type: application/json' -d '{"items":[{"type":"event","name":"x"}]}')" = 401 ] || fail "ingest key still works"
+if [ -n "${CH_URL:-}" ]; then [ "$(ch_rows "$PID")" = 0 ] || fail "ClickHouse rows left after delete"; fi
+if [ -n "${ARTIFACT_DIR:-}" ]; then
+  for d in "$ARTIFACT_DIR/$PID" "$ARTIFACT_DIR/attachments/$PID" "$ARTIFACT_DIR/feedback/$PID" "$ARTIFACT_DIR/replays/$PID"; do [ ! -e "$d" ] || fail "$d left after delete"; done
+fi
+FRD=$(curl -sf -b "$JAR" -X DELETE "$VAKA/api/v1/projects/$FR_SLUG?confirm=$FR_SLUG") || fail "api delete"
+[ "$(echo "$FRD" | j 'd["deleted"]["debug_files"]')" = 2 ] || fail "api delete report: $FRD"
+if [ -n "${ARTIFACT_DIR:-}" ]; then [ ! -e "$ARTIFACT_DIR/$FR_ID" ] || fail "debug files left after delete"; fi
 echo "SMOKE OK"
