@@ -184,21 +184,22 @@ get them computed when read; `POST /projects/{p}/ownership/apply` stores them.
 
 | Method & path | Description |
 | --- | --- |
-| `GET /projects/{p}/analytics/summary` | Visitors, pageviews, screen views, custom events, identified users, with the previous period |
+| `GET /projects/{p}/analytics/summary` | Visitors, pageviews, screen views, custom events, identified users and session metrics (sessions, engagement and bounce rate, session duration, pages per session, engagement time; see [web analytics](web-analytics.md)), with the previous period |
 | `GET /projects/{p}/analytics/timeseries` | Same metrics per `interval` (see [Time series](#time-series)); `group_by` a dimension adds one series per top value |
-| `GET /projects/{p}/analytics/breakdown` | Top values of `dimension`, ranked by visitors; `limit` |
+| `GET /projects/{p}/analytics/breakdown` | Top values of `dimension`, ranked by visitors; `limit`. Session dimensions add session metrics; `path` adds `avg_time_on_page_s` |
 | `GET /projects/{p}/analytics/frustration` | Rage and dead clicks by page and selector with linked issues; `signal` (rage, dead, all), `filter`, `limit` |
 | `GET /projects/{p}/analytics/realtime` | The last `minutes` (default 5, max 60): visitors, pageviews, active sessions, errors, top pages, referrers, countries and events, and visitors per minute for the last 30 minutes |
 | `GET /projects/{p}/stream` | Server-Sent Events: each new error, analytics event or span as it is stored. `types` (error,event,span), `event_types`, `environment`, `root_spans_only`. See [realtime.md](realtime.md) |
 
-Common parameters: `since`, `until`, `type` (pageview\|screen_view\|custom\|autocapture), and repeated
+Common parameters: `since`, `until`, `type` (pageview\|screen_view\|custom\|autocapture\|engagement), and repeated
 `filter=dimension:value` (prefix the value with `~` for contains or `!` for not equal).
 
-Dimensions: `path`, `url`, `hostname`, `referrer` (referrer host or UTM source), `referrer_url`,
+Dimensions: `path`, `url`, `hostname`, `channel` (Organic Search, Email, Direct...), `entry_page`, `exit_page`, `referrer` (referrer host or UTM source), `referrer_url`,
 `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `country`, `device`,
 `device_model`, `browser`, `browser_version`, `os`, `os_version`, `app_version`, `release`,
 `environment`, `platform`, `event` (event name), `type`, `screen`, and `prop:<name>` for custom
-event properties. `filter=cohort:<name>` keeps only people in a saved cohort (`cohort:!<name>`
+event properties. `channel`, `referrer`, the UTM tags and `entry_page`/`exit_page` are session
+dimensions: sessions are attributed to their first page ([web analytics](web-analytics.md)). `filter=cohort:<name>` keeps only people in a saved cohort (`cohort:!<name>`
 excludes them).
 
 ```sh

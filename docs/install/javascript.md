@@ -16,7 +16,7 @@ Add this to every page's `<head>`:
 ```
 
 Optional attributes: `data-environment="production"`, `data-hash="true"` (hash routing),
-`data-pageviews="false"`, `data-errors="false"`, `data-ignore-localhost="true"`, `data-debug="true"`.
+`data-pageviews="false"`, `data-engagement="false"`, `data-errors="false"`, `data-ignore-localhost="true"`, `data-debug="true"`.
 The global `window.Vaka` exposes the same API as the npm package.
 
 **Option B: npm package** ([`@hellsoft/vaka-browser`](https://www.npmjs.com/package/@hellsoft/vaka-browser), for apps built
@@ -46,6 +46,7 @@ For server-side rendering frameworks, call `init` only in the browser (`typeof w
 - Uncaught errors and unhandled promise rejections, with breadcrumbs (clicks, navigation,
   console warnings/errors, failed `fetch`).
 - Cookieless pageviews, including SPA navigation (`history.pushState`/`popstate`).
+- Engaged time per page (`$engagement`), for time on page, session duration and bounce rate.
 - A session per page load, so crash-free rates per release work.
 
 ## 3. Optional calls

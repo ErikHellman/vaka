@@ -8,6 +8,7 @@ mod api;
 mod auth;
 mod autocapture;
 mod ch;
+mod channels;
 mod cohort_sync;
 mod cohorts;
 mod config;
@@ -67,6 +68,7 @@ mod timeline;
 mod timeseries;
 mod tracking_plan;
 mod util;
+mod websessions;
 
 use axum::http::{HeaderValue, Method};
 use axum::routing::get;

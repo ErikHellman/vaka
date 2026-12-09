@@ -77,13 +77,13 @@ Read (everything a read token can call):
 | `release_health` | Crash-free sessions and users, sessions, errors, new issues and ANR/hang rates per release |
 | `compare_releases` | Two releases side by side: new, gone and increased issues |
 | `explain_spike` | Why errors went up: recent window vs baseline, ranked by issue, release, OS, device, country, exception type |
-| `analytics_summary` | Visitors, pageviews, screen views, custom events, with the previous period |
+| `analytics_summary` | Visitors, pageviews, screen views, custom events and session metrics (bounce rate, session duration, pages per session), with the previous period |
 | `analytics_timeseries` | Metrics per minute, hour, day, week, month or custom interval, optionally per dimension value |
 | `errors_timeseries` | Errors over time, optionally per issue, release, level, ... |
 | `sessions_timeseries` | Sessions and crash-free rates over time, optionally per release |
 | `list_metrics` | Custom metrics the app sends: name, kind, unit, tag keys and values, series, volume |
 | `query_metric` | One custom metric over time (sum, rate, avg, last, p50..p99, uniq, ...), split by a tag, with linked traces and issues |
-| `analytics_breakdown` | Top values of a dimension (pages, referrers, countries, browsers, events, `prop:<name>`) |
+| `analytics_breakdown` | Top values of a dimension (pages, channels, entry and exit pages, referrers, countries, browsers, events, `prop:<name>`) |
 | `top_pages` | Most visited pages |
 | `frustration_signals` | Rage and dead clicks by page and element selector (browser SDK autocapture), with issues whose errors followed the clicks in the same session |
 | `list_event_names` | Event catalog: names, counts and property keys (use before funnels) |
