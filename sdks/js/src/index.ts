@@ -12,6 +12,7 @@
 import { parseStack, Frame } from './stack';
 import { installAutocapture, AutocaptureOptions } from './autocapture';
 import { MetricsAggregator, type MetricOptions } from './metrics';
+import { installEngagement, type Engagement } from './engagement';
 
 export type { Frame, AutocaptureOptions, MetricOptions };
 export type { MetricTags } from './metrics';
@@ -63,6 +64,12 @@ export interface Options {
    * signals off, or false for none.
    */
   autocapture?: boolean | AutocaptureOptions;
+  /**
+   * Measure how long each page is visible and focused, and send it as a `$engagement` event when
+   * the page is hidden or the app navigates (default true). Vaka uses it for time on page, session
+   * duration and bounce rate.
+   */
+  engagement?: boolean;
   /** Fraction of error events to send, 0..1 (default 1). */
   errorSampleRate?: number;
   /** Don't send anything from localhost (default false). */
@@ -116,6 +123,7 @@ let lastEvent: string | undefined;
 let unhandledListeners: ((eventId: string, error: unknown) => void)[] = [];
 let aggregator: MetricsAggregator | undefined;
 let metricsTimer: ReturnType<typeof setInterval> | undefined;
+let engagement: Engagement | undefined;
 
 function log(...a: unknown[]) {
   if (opts && opts.debug && typeof console !== 'undefined') console.log('[vaka]', ...a);
@@ -158,7 +166,11 @@ export function init(options: Options): void {
   if (opts.breadcrumbs) installBreadcrumbs();
   if (opts.autoPageviews) installPageviews();
   if (opts.autocapture !== false) startAutocapture();
-  const flushOnHide = () => flush(true);
+  if (opts.engagement !== false) engagement = installEngagement(window, document);
+  const flushOnHide = () => {
+    sendEngagement();
+    flush(true);
+  };
   window.addEventListener('pagehide', flushOnHide);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushOnHide();
@@ -170,6 +182,7 @@ export function init(options: Options): void {
 export function pageview(url?: string, props?: Props): void {
   if (!hasWindow) return;
   const href = url || location.href;
+  sendEngagement();
   enqueue({
     type: 'event',
     name: 'pageview',
@@ -179,6 +192,13 @@ export function pageview(url?: string, props?: Props): void {
     ...common(),
   });
   lastUrl = href;
+}
+
+/** Send the engaged time on the current page (since the last report) as `$engagement`. */
+function sendEngagement() {
+  if (!engagement || !lastUrl || disabled) return;
+  const ms = engagement.take();
+  if (ms > 0) enqueue({ type: 'event', name: '$engagement', url: lastUrl, props: { engaged_ms: ms }, ...common() });
 }
 
 /** Record a custom event. */
@@ -946,6 +966,8 @@ export function _reset(): void {
   backoffUntil = 0;
   if (stopAutocapture) stopAutocapture();
   stopAutocapture = undefined;
+  if (engagement) engagement.stop();
+  engagement = undefined;
   if (metricsTimer) clearInterval(metricsTimer);
   metricsTimer = undefined;
   aggregator = undefined;
