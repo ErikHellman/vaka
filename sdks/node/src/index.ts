@@ -123,7 +123,7 @@ export interface FlagContext {
   properties?: Props;
 }
 
-export const SDK = { name: 'vaka-node', version: '0.6.1' };
+export const SDK = { name: 'vaka-node', version: '0.7.0' };
 
 type Resolved = Required<Pick<Options, 'key' | 'endpoint' | 'environment'>> & Options;
 

@@ -2,7 +2,7 @@
 
 Vaka reports sessions, engagement, bounce rate and traffic channels with GA4's definitions.
 Everything is computed when you query, from the analytics events Vaka already stores, so it
-works on historical data. Time on page needs a browser SDK newer than 0.6.1, which sends
+works on historical data. Time on page needs browser SDK 0.7.0 or later, which sends
 `$engagement` events.
 
 ## Sessions

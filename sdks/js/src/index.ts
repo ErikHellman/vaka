@@ -103,7 +103,7 @@ export interface CaptureContext {
   fingerprint?: string[];
 }
 
-const SDK = { name: 'vaka-browser', version: '0.6.1' };
+const SDK = { name: 'vaka-browser', version: '0.7.0' };
 const MAX_BREADCRUMBS = 50;
 const FLUSH_MS = 5000;
 const MAX_QUEUE = 20;
