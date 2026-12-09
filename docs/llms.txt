@@ -109,6 +109,9 @@ filter to any analytics tool, or `breakdown: "cohort:<name>"` to a funnel. "Wher
 stuck?", "is a button broken?": `frustration_signals` (rage and dead clicks from the browser SDK's
 autocapture, with linked issues). Outbound links, downloads and form submits are `$outbound`,
 `$download` and `$form_submit` events for `analytics_breakdown` and funnels.
+"Where does traffic come from?", "what's the bounce rate?": `analytics_breakdown` with
+`dimension: "channel"` (or `entry_page`, `utm_campaign`) returns sessions, bounce_rate and
+avg_session_duration_s per value; `analytics_summary` has the totals (see /docs/web-analytics.md).
 Record deploys, campaigns and outages with `create_annotation`; timeseries and anomaly tools return
 annotations (and release first-seen times) in their window. Check instrumentation against the
 tracking plan with `tracking_plan_violations` (`get_tracking_plan`, `set_tracking_plan`). To analyze

@@ -24,6 +24,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `flags` | `false` | Load feature flags on init (and after `identify`); their values are attached to every item |
 | `distinctId` | session id | Stable id for flag bucketing before `identify()` |
 | `autocapture` | `true` | Rage clicks, dead clicks, outbound links, file downloads and form submits as `$` events (see [Autocapture](#autocapture)). `false` for none, or an object to turn single signals off |
+| `engagement` | `true` | Send the time each page is visible and focused as `$engagement` when it is hidden or the app navigates, for time on page, session duration and bounce rate ([web analytics](web-analytics.md)) |
 | `errorSampleRate` | `1` | Fraction of errors to send |
 | `ignoreLocalhost` | `false` | Send nothing from localhost |
 | `beforeSend` | | `(item) => item \| null` to edit or drop data |
@@ -32,7 +33,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 
 Script tag attributes: `data-key`, `data-endpoint`, `data-release`, `data-environment`,
 `data-pageviews="false"`, `data-hash="true"`, `data-errors="false"`,
-`data-ignore-localhost="true"`, `data-traces-sample-rate="0.1"`, `data-flags="true"`, `data-autocapture="false"`,
+`data-ignore-localhost="true"`, `data-traces-sample-rate="0.1"`, `data-flags="true"`, `data-autocapture="false"`, `data-engagement="false"`,
 `data-debug="true"`.
 
 ## Autocapture

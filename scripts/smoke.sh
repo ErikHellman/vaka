@@ -155,6 +155,54 @@ HEALTH=$(curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/releases/health")
 curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/explain-spike?window=1h" | j 'd["totals"]' >/dev/null || fail spike
 curl -sf "${A[@]}" "$VAKA/api/v1/projects/$SLUG/releases/compare?base=1.0.0&target=1.1.0" | j 'len(d["issues_new_in_target"])' | grep -q 1 || fail compare
 
+# Web sessions (GA4 definitions) and channel grouping, in a project of their own.
+WS=$(curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects" -d "{\"name\":\"websess-$RANDOM\",\"platform\":\"javascript\"}")
+WS_KEY=$(echo "$WS" | j 'd["ingest_key"]'); WS_SLUG=$(echo "$WS" | j 'd["slug"]')
+wsend() { curl -sf -X POST "$VAKA/ingest/v1/batch" -H "x-vaka-key: $WS_KEY" -H 'user-agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' -H 'content-type: application/json' -d "$1" >/dev/null; }
+curl -sf "${A[@]}" -X POST "$VAKA/api/v1/projects/$WS_SLUG/goals" -d '{"name":"Signup","step":"signup"}' >/dev/null || fail "websess goal"
+T=$(date +%s)
+pv() { echo "{\"type\":\"event\",\"name\":\"pageview\",\"url\":\"$1\",\"referrer\":\"$2\",\"session_id\":\"$3\",\"timestamp\":$4}"; }
+eng() { echo "{\"type\":\"event\",\"name\":\"\$engagement\",\"url\":\"$1\",\"props\":{\"engaged_ms\":$2},\"session_id\":\"$3\",\"timestamp\":$4}"; }
+# A: Google -> / -> /pricing, 20 s engaged (engaged). B: newsletter, 1 page, 3 s (bounce).
+# C: ChatGPT, 1 page, 12 s (engaged by time). D: Google Ads click, no session id (fallback key, bounce).
+# E: 1 page + the Signup goal (engaged by conversion).
+wsend "{\"items\":[
+ $(pv https://site.example/ https://www.google.com/ sa $((T-100))), $(pv https://site.example/pricing https://site.example/ sa $((T-90))), $(eng https://site.example/pricing 20000 sa $((T-60))),
+ $(pv 'https://site.example/blog/post?utm_source=newsletter&utm_medium=email' '' sb $((T-50))), $(eng https://site.example/blog/post 3000 sb $((T-47))),
+ $(pv https://site.example/ https://chatgpt.com/ sc $((T-40))), $(eng https://site.example/ 12000 sc $((T-28))),
+ {\"type\":\"event\",\"name\":\"pageview\",\"url\":\"https://site.example/docs?gclid=x1\",\"anon_id\":\"d1\",\"timestamp\":$((T-20))},
+ $(pv https://site.example/signup '' se $((T-10))), {\"type\":\"event\",\"name\":\"signup\",\"url\":\"https://site.example/signup\",\"session_id\":\"se\",\"timestamp\":$((T-9))}
+]}" || fail "websess ingest"
+sleep 2.5
+WSA="$VAKA/api/v1/projects/$WS_SLUG/analytics"
+WSUM=$(curl -sf "${A[@]}" "$WSA/summary?since=1h")
+[ "$(echo "$WSUM" | j 'tuple(d["totals"][k] for k in ("sessions", "pageviews", "events")) + tuple(float(d["totals"][k]) for k in ("engagement_rate", "bounce_rate", "pages_per_session", "avg_session_duration_s", "avg_engagement_time_s"))')" = "(5, 6, 7, 0.6, 0.4, 1.2, 11.2, 17.5)" ] || fail "session summary: $WSUM"
+[ "$(echo "$WSUM" | j 'd["previous_period"]["sessions"]')" = "0" ] || fail "session summary previous: $WSUM"
+WCH=$(curl -sf "${A[@]}" "$WSA/breakdown?dimension=channel&since=1h")
+[ "$(echo "$WCH" | j 'sorted((r["value"], r["sessions"], float(r["bounce_rate"])) for r in d["rows"])')" = "[('AI Assistants', 1, 0.0), ('Direct', 1, 0.0), ('Email', 1, 1.0), ('Organic Search', 1, 0.0), ('Paid Search', 1, 1.0)]" ] || fail "channel breakdown: $WCH"
+# Session-scoped: A's second pageview (internal referrer) still counts for Organic Search.
+[ "$(echo "$WCH" | j '[(r["pageviews"], float(r["pages_per_session"]), float(r["avg_session_duration_s"])) for r in d["rows"] if r["value"] == "Organic Search"][0]')" = "(2, 2.0, 40.0)" ] || fail "channel session scope: $WCH"
+WSRC=$(curl -sf "${A[@]}" "$WSA/breakdown?dimension=source&since=1h")
+[ "$(echo "$WSRC" | j '[(r["value"], r["pageviews"]) for r in d["rows"] if r["value"] == "google.com"]')" = "[('google.com', 2)]" ] || fail "source session scope: $WSRC"
+WEN=$(curl -sf "${A[@]}" "$WSA/breakdown?dimension=entry_page&since=1h")
+[ "$(echo "$WEN" | j 'sorted((r["value"], r["sessions"]) for r in d["rows"])')" = "[('/', 2), ('/blog/post', 1), ('/docs', 1), ('/signup', 1)]" ] || fail "entry pages: $WEN"
+WEX=$(curl -sf "${A[@]}" "$WSA/breakdown?dimension=exit_page&since=1h")
+[ "$(echo "$WEX" | j 'sorted((r["value"], r["sessions"]) for r in d["rows"])')" = "[('/', 1), ('/blog/post', 1), ('/docs', 1), ('/pricing', 1), ('/signup', 1)]" ] || fail "exit pages: $WEX"
+WP=$(curl -sf "${A[@]}" "$WSA/breakdown?dimension=path&since=1h")
+[ "$(echo "$WP" | j 'sorted((r["value"], float(r["avg_time_on_page_s"])) for r in d["rows"])')" = "[('/', 6.0), ('/blog/post', 3.0), ('/docs', 0.0), ('/pricing', 20.0), ('/signup', 0.0)]" ] || fail "time on page: $WP"
+# Filters on session dimensions keep whole sessions.
+[ "$(curl -sf "${A[@]}" "$WSA/summary?since=1h&filter=channel:Organic%20Search" | j '(d["totals"]["sessions"], d["totals"]["pageviews"])')" = "(1, 2)" ] || fail "channel filter"
+[ "$(curl -sf "${A[@]}" "$WSA/summary?since=1h&filter=entry_page:/" | j '(d["totals"]["sessions"], d["totals"]["pageviews"])')" = "(2, 3)" ] || fail "entry_page filter"
+[ "$(curl -sf "${A[@]}" "$WSA/summary?since=1h&filter=channel:!Direct" | j 'd["totals"]["sessions"]')" = "4" ] || fail "negated channel filter"
+[ "$(curl -sf "${A[@]}" "$WSA/summary?since=1h&filter=path:/pricing" | j '(d["totals"]["sessions"], float(d["totals"]["pages_per_session"]))')" = "(1, 2.0)" ] || fail "event filter keeps whole sessions"
+WTS=$(curl -sf "${A[@]}" "$WSA/timeseries?since=1h&interval=15m&fill=true")
+[ "$(echo "$WTS" | j '(sum(r["sessions"] for r in d["series"]), all("bounce_rate" in r for r in d["series"]))')" = "(5, True)" ] || fail "session timeseries: $WTS"
+# Funnels and step filters can use the event-level channel.
+[ "$(curl -sf "${A[@]}" "$WSA/funnel?since=1h&step=pageview%7Cchannel:Organic%20Search&step=pageview%7Cpath:/pricing" | j '[s["count"] for s in d["steps"]]')" = "[1, 1]" ] || fail "channel funnel step"
+WM=(-H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
+curl -sf "${WM[@]}" -X POST "$VAKA/mcp" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"analytics_breakdown\",\"arguments\":{\"project\":\"$WS_SLUG\",\"dimension\":\"channel\",\"filters\":{\"channel\":\"Email\"}}}}" \
+  | j '[(r["value"], r["sessions"]) for r in d["result"]["structuredContent"]["rows"]]' | grep -qx "\[('Email', 1)\]" || fail mcp-channel-breakdown
+
 # Source maps (and, with ARTIFACT_DIR set, S3: local copies are deleted so the server must fetch them)
 SMAP='{"version":3,"file":"app.js","sources":["src/checkout/pay.ts"],"sourcesContent":["export function pay() {\n  throw new Error(\"declined\");\n}"],"names":["pay"],"mappings":"AAAA;AACE"}'
 SMF=$(mktemp); echo "$SMAP" > "$SMF"

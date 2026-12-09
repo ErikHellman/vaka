@@ -709,7 +709,7 @@ pub struct AnalyticsParams {
     /// Filter as `dimension=value` pairs, e.g. {"path": "/pricing", "country": "SE"}.
     #[serde(default)]
     pub filters: std::collections::BTreeMap<String, String>,
-    /// Event type filter: pageview, screen_view, custom, autocapture (default: all).
+    /// Event type filter: pageview, screen_view, custom, autocapture, engagement (default: all).
     pub r#type: Option<String>,
 }
 
@@ -741,6 +741,7 @@ pub fn dimension_expr(d: &str) -> Option<String> {
             "event" | "name" => "name",
             "type" => "type",
             "screen" => "props['screen']",
+            "channel" => return Some(crate::channels::channel_expr()),
             other if other.starts_with("user_prop:") || other.starts_with("group_prop:") => return crate::people::profile_dimension(other),
             other if other.starts_with("group:") => {
                 let t = &other["group:".len()..];
@@ -759,7 +760,7 @@ pub fn dimension_expr(d: &str) -> Option<String> {
 }
 
 pub const DIMENSIONS: &[&str] = &[
-    "path", "url", "hostname", "referrer", "referrer_url", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "path", "url", "hostname", "channel", "entry_page", "exit_page", "referrer", "referrer_url", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
     "country", "device", "device_model", "browser", "browser_version", "os", "os_version", "app_version", "release", "environment",
     "platform", "event", "type", "screen", "prop:<name>", "lookup:<table>.<column>", "group:<type>", "user_prop:<name>", "group_prop:<type>:<name>", "cohort (filter only: saved cohort name, `!name` to exclude)",
 ];
@@ -799,6 +800,13 @@ pub(crate) async fn analytics_where(state: &AppState, project_id: &str, a: &Anal
             continue;
         }
         let name = *FILTER_NAMES.get(i).ok_or_else(|| ApiError::bad("at most 8 filters"))?;
+        // Channel, referrer, UTM tags and entry/exit page belong to the session: keep the events
+        // of sessions that landed with that value (GA4 semantics).
+        if let Some((cond, value)) = crate::websessions::membership_cond(dim, val, name) {
+            conds.push(cond);
+            params.push((name, value));
+            continue;
+        }
         if dim.starts_with("lookup:") {
             let (expr, ps) = crate::lookups::lookup_expr(state, project_id, dim, crate::lookups::SLOTS_FILTER[i]).await?;
             let (cond, value) = expr_cond(&expr, val, name);
@@ -853,7 +861,9 @@ pub(crate) fn expr_cond(expr: &str, val: &str, name: &str) -> (String, String) {
 }
 
 const METRICS: &str = "uniq(visitor_id) AS visitors, countIf(type = 'pageview') AS pageviews, countIf(type = 'screen_view') AS screen_views, \
-    countIf(type = 'custom') AS custom_events, count() AS events, uniqIf(user_id, user_id != '') AS identified_users";
+    countIf(type = 'custom') AS custom_events, countIf(type != 'engagement') AS events, uniqIf(user_id, user_id != '') AS identified_users";
+
+const SESSION_NOTE: &str = "Sessions only count those with a pageview or screen view. engagement_rate = sessions with 10s+ of engagement, 2+ pages or a goal / sessions; bounce_rate = 1 - engagement_rate. avg_engagement_time_s is per visitor. Channel, referrer, UTM and entry/exit page filters keep whole sessions, attributed by their first page.";
 
 pub async fn analytics_summary(state: &AppState, p: &Principal, a: AnalyticsParams) -> QResult<Value> {
     let project = project_for(state, p, &a.project).await?;
@@ -866,12 +876,17 @@ pub async fn analytics_summary(state: &AppState, p: &Principal, a: AnalyticsPara
     prev.until = Some(w.since.to_string());
     let pw = analytics_where(state, &project.id, &prev).await?;
     let prev_rows = state.ch.query(&format!("SELECT {METRICS} FROM events WHERE {}", pw.sql), &pw.params).await?;
+    let mut totals = rows.into_iter().next().unwrap_or_else(|| json!({}));
+    let mut previous = prev_rows.into_iter().next().unwrap_or_else(|| json!({}));
+    crate::websessions::merge(&mut totals, Some(&crate::websessions::totals(state, &project.id, &w).await?));
+    crate::websessions::merge(&mut previous, Some(&crate::websessions::totals(state, &project.id, &pw).await?));
     Ok(json!({
         "project": project.slug,
         "window": {"since": iso_time(w.since), "until": iso_time(w.until)},
         "filters": a.filters,
-        "totals": rows.first(),
-        "previous_period": prev_rows.first(),
+        "totals": totals,
+        "previous_period": previous,
+        "note": SESSION_NOTE,
     }))
 }
 
@@ -881,13 +896,22 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
     let w = analytics_where(state, &project.id, &a).await?;
     let b = ts::parse_interval(opts.interval.as_deref(), w.since, w.until)?;
     let bucket = b.sql("timestamp");
-    let empty = ts::empty_row(&["visitors", "pageviews", "screen_views", "custom_events", "events", "identified_users"], &[]);
+    let mut zeros = vec!["visitors", "pageviews", "screen_views", "custom_events", "events", "identified_users"];
+    zeros.extend_from_slice(crate::websessions::SESSION_FIELDS);
+    let empty = ts::empty_row(&zeros, &[]);
     let mut out = json!({"project": project.slug, "interval": b.name(), "bucket_seconds": b.seconds(), "window": {"since": iso_time(w.since), "until": iso_time(w.until)}, "filters": a.filters});
     let rows = state
         .ch
         .query(&format!("SELECT {bucket} AS bucket, {METRICS} FROM events WHERE {} GROUP BY bucket ORDER BY bucket", w.sql), &w.params)
         .await?;
-    out["series"] = json!(if opts.fill { ts::fill(rows, &b, w.since, w.until, &empty) } else { rows });
+    let sess = crate::websessions::series(state, &project.id, &w, &b.sql("min(timestamp)")).await?;
+    let by_bucket: std::collections::HashMap<String, Value> = sess.into_iter().filter_map(|r| Some((r["bucket"].as_str()?.to_string(), r))).collect();
+    let mut series = if opts.fill { ts::fill(rows, &b, w.since, w.until, &empty) } else { rows };
+    for r in series.iter_mut() {
+        let k = r["bucket"].as_str().unwrap_or("").to_string();
+        crate::websessions::merge(r, by_bucket.get(&k));
+    }
+    out["series"] = json!(series);
     if let Some(dim) = opts.group_by.as_deref().filter(|d| !d.is_empty()) {
         let (expr, lk) = crate::lookups::dim_expr(state, &project.id, dim, crate::lookups::SLOT_GROUP).await?;
         let mut ps = w.params.clone();
@@ -917,13 +941,25 @@ pub async fn analytics_timeseries(state: &AppState, p: &Principal, a: AnalyticsP
 
 pub async fn analytics_breakdown(state: &AppState, p: &Principal, a: AnalyticsParams, dimension: &str, limit: Option<i64>) -> QResult<Value> {
     let project = project_for(state, p, &a.project).await?;
+    if crate::websessions::is_session_dim(dimension) {
+        let w = analytics_where(state, &project.id, &a).await?;
+        let rows = crate::websessions::breakdown(state, &project.id, &w, dimension, limit.unwrap_or(10).clamp(1, 1000)).await?;
+        return Ok(json!({"project": project.slug, "dimension": dimension, "scope": "session", "window": {"since": iso_time(w.since), "until": iso_time(w.until)}, "filters": a.filters, "rows": rows, "note": SESSION_NOTE}));
+    }
     let (expr, lk) = crate::lookups::dim_expr(state, &project.id, dimension, crate::lookups::SLOT_BREAKDOWN).await?;
     let mut w = analytics_where(state, &project.id, &a).await?;
     w.params.extend(lk);
     w.params.push(("lim", limit.unwrap_or(10).clamp(1, 1000).to_string()));
+    // Pages get the average engaged time per pageview from the SDK's `$engagement` events (a
+    // page can report more than once, e.g. each time its tab is hidden).
+    let time_on_page = if matches!(dimension, "path" | "page" | "url") {
+        ", round(sumIf(toUInt64OrZero(props['engaged_ms']), type = 'engagement') / greatest(countIf(type = 'pageview'), 1) / 1000, 1) AS avg_time_on_page_s"
+    } else {
+        ""
+    };
     let rows = state
         .ch
-        .query(&format!("SELECT {expr} AS value, {METRICS} FROM events WHERE {} GROUP BY value ORDER BY visitors DESC, events DESC LIMIT {{lim:UInt32}}", w.sql), &w.params)
+        .query(&format!("SELECT {expr} AS value, {METRICS}{time_on_page} FROM events WHERE {} GROUP BY value ORDER BY visitors DESC, events DESC LIMIT {{lim:UInt32}}", w.sql), &w.params)
         .await?;
     Ok(json!({"project": project.slug, "dimension": dimension, "window": {"since": iso_time(w.since), "until": iso_time(w.until)}, "filters": a.filters, "rows": rows}))
 }

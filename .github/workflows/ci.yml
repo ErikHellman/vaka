@@ -52,6 +52,7 @@ jobs:
         run: cargo test --workspace
         env:
           VAKA_TEST_POSTGRES_URL: postgres://vaka:vaka@localhost:5432/vaka
+          VAKA_TEST_CLICKHOUSE_URL: http://localhost:8123
       - name: Smoke test (SQLite, then cutover to Postgres)
         run: |
           mkdir -p /tmp/vaka-sqlite

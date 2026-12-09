@@ -1066,7 +1066,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "analytics_summary",
             "Analytics summary",
-            "Visitors, pageviews, screen views, custom events and identified users for a window, with the previous period for comparison.",
+            "Visitors, pageviews, screen views, custom events and identified users for a window, plus session metrics (sessions, engagement_rate, bounce_rate, avg_session_duration_s, pages_per_session, avg_engagement_time_s; GA4 definitions), with the previous period for comparison.",
             vec![("project", project()), ("since", since()), ("until", until()), ("type", prop("string", "pageview, screen_view or custom")), ("filters", filters())],
             &["project"],
             true,
@@ -1075,7 +1075,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "analytics_timeseries",
             "Analytics time series",
-            "Analytics metrics bucketed by minute, hour, day, week, month or a duration like 5m. group_by splits it per value of a dimension.",
+            "Analytics metrics bucketed by minute, hour, day, week, month or a duration like 5m, including session metrics (sessions, bounce_rate, avg_session_duration_s...) by session start. group_by splits the event metrics per value of a dimension.",
             vec![
                 ("project", project()),
                 ("since", since()),
@@ -1136,7 +1136,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "analytics_breakdown",
             "Analytics breakdown",
-            "Top values of a dimension (pages, referrers, countries, browsers, events, custom props via prop:<name>) ranked by visitors.",
+            &format!("Top values of a dimension (pages, channels, referrers, countries, browsers, events, custom props via prop:<name>) ranked by visitors. Session-scoped dimensions ({}) attribute each session to its first page and add session metrics (sessions, bounce_rate, engagement_rate, avg_session_duration_s, pages_per_session). path rows include avg_time_on_page_s. channel is one of: {}.", crate::websessions::SESSION_DIMS.join(", "), crate::channels::CHANNELS.join(", ")),
             vec![
                 ("project", project()),
                 ("dimension", prop("string", &format!("One of {}", query::DIMENSIONS.join(", ")))),

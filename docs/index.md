@@ -26,7 +26,8 @@ Vaka is a self-hosted crash reporting and analytics service built for coding age
 - **AI agents and MCP servers**: runs with transcripts, tool failures, token usage and cost per
   model or agent, and MCP server health, from OpenTelemetry GenAI spans ([AI agents](ai-agents.md)).
 - **Web and mobile analytics**: cookieless, no-PII visitor counts, pageviews, screen views,
-  referrers, UTM tags, devices and countries. Web autocapture finds rage clicks and dead clicks
+  sessions, bounce rate, time on page, entry and exit pages, traffic channels, referrers, UTM
+  tags, devices and countries ([web analytics](web-analytics.md)). Web autocapture finds rage clicks and dead clicks
   and links them to errors (`frustration_signals`), and records outbound links, downloads and
   form submits ([JavaScript SDK](sdk-javascript.md#autocapture)).
 - **Product analytics**: custom events with properties, funnels, retention, paths, cohorts,
@@ -70,6 +71,6 @@ is a separate, small app on top of the same API, with a session replay player.
 
 - [REST API](api.md) · [MCP tools](mcp.md) · [Ingest protocol](ingest.md)
 - [CLI](cli.md) · [Alerts](alerts.md) · [Privacy and data retention](privacy.md)
-- [Performance](performance.md) · [Profiling](profiling.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Session replay](replay.md) · [Custom metrics](metrics.md) · [Data governance](governance.md) · [Data export](export.md) · [Attachments and minidumps](attachments.md) · [Stored files and retention](storage.md) · [User profiles and groups](people.md) · [Monitoring](monitoring.md) · [Issue grouping](grouping.md) · [Filtering and sampling](filtering.md) · [OpenTelemetry](opentelemetry.md) · [AI agents and MCP](ai-agents.md)
+- [Performance](performance.md) · [Profiling](profiling.md) · [Feature flags](flags.md) · [Anomalies and digests](anomalies.md) · [User feedback](feedback.md) · [Session replay](replay.md) · [Custom metrics](metrics.md) · [Data governance](governance.md) · [Data export](export.md) · [Attachments and minidumps](attachments.md) · [Stored files and retention](storage.md) · [User profiles and groups](people.md) · [Web analytics](web-analytics.md) · [Monitoring](monitoring.md) · [Issue grouping](grouping.md) · [Filtering and sampling](filtering.md) · [OpenTelemetry](opentelemetry.md) · [AI agents and MCP](ai-agents.md)
 
 Vaka is open source under MIT or Apache-2.0: https://github.com/ErikHellman/vaka

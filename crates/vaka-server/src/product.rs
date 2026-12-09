@@ -678,6 +678,21 @@ pub async fn revenue(state: &AppState, p: &Principal, r: RevenueParams) -> QResu
     }))
 }
 
+/// SQL condition true for events that complete any of the project's goals (`0` when it has
+/// none), with its parameters (named `s{i}`, `s{i}f{j}`). Used to mark engaged sessions.
+pub(crate) async fn goals_condition(state: &AppState, project_id: &str) -> QResult<(String, Vec<(String, String)>)> {
+    let rows = sqlx::query("SELECT step FROM goals WHERE project_id = $1 ORDER BY name LIMIT 100").bind(project_id).fetch_all(&state.db).await?;
+    let mut params = Params(Vec::new());
+    let mut conds = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        // A goal whose step no longer parses is skipped rather than failing every query.
+        if let Some(c) = Step::parse(&r.s("step")).ok().and_then(|s| step_cond(i, &s, &mut params).ok()) {
+            conds.push(c);
+        }
+    }
+    Ok((if conds.is_empty() { "0".to_string() } else { conds.join(" OR ") }, params.0))
+}
+
 pub async fn list_goals(state: &AppState, p: &Principal, a: AnalyticsParams) -> QResult<Value> {
     let project = project_for(state, p, &a.project).await?;
     let w = analytics_where(state, &project.id, &a).await?;

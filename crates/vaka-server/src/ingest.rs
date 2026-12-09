@@ -1014,6 +1014,7 @@ fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx)
     let device = e.device.clone().unwrap_or_default();
     let ty = match e.name.as_str() {
         "pageview" => "pageview",
+        "$engagement" => "engagement",
         "screen_view" => "screen_view",
         n if crate::autocapture::is_autocapture(n) => "autocapture",
         _ => "custom",
