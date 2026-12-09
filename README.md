@@ -64,7 +64,8 @@ docker compose up -d
 open http://localhost:8080/ui
 ```
 
-Then create a project and an API token in the UI, and point your agent at the MCP server:
+Then create a project and an API token in the UI (a `read` token gives an agent read-only MCP
+tools, a `write` token also lets it triage and configure), and point your agent at the MCP server:
 
 ```sh
 claude mcp add --transport http vaka http://localhost:8080/mcp --header "Authorization: Bearer vt_..."

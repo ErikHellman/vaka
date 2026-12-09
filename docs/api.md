@@ -11,6 +11,8 @@ Authorization: Bearer vt_...
 
 API tokens are created by admins in the admin UI (**Tokens**) or with `POST /api/v1/tokens`.
 Each token is either scoped to one project or to all projects, and is either `read` or `write`.
+A `read` token can query everything in its projects but change nothing; on the MCP server it
+only sees read tools ([read-only access for a team](mcp.md#read-only-access-for-a-team-read-write-for-yourself)).
 Signed-in admin UI sessions also work (cookie), which is handy for quick browser checks.
 
 Errors are `{"error": "explanation"}` with a 4xx/5xx status. `401` means a missing or bad token,
