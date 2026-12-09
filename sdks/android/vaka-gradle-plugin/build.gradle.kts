@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "se.hellsoft.vaka"
-version = "0.6.1"
+version = "0.7.0"
 
 dependencies {
     compileOnly("com.android.tools.build:gradle-api:8.7.3")

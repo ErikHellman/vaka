@@ -3792,7 +3792,7 @@ dependencies = [
 
 [[package]]
 name = "vaka"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3804,7 +3804,7 @@ dependencies = [
 
 [[package]]
 name = "vaka-sdk"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "backtrace",
  "findshlibs",
@@ -3817,7 +3817,7 @@ dependencies = [
 
 [[package]]
 name = "vaka-server"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "argon2",

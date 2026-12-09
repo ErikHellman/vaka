@@ -7,7 +7,7 @@
  */
 import { context, trace, SpanKind, SpanStatusCode, type Attributes, type Span } from '@opentelemetry/api';
 
-const tracer = () => trace.getTracer('vaka-ai', '0.6.1');
+const tracer = () => trace.getTracer('vaka-ai', '0.7.0');
 const CONTENT_MAX = 4000;
 
 export interface AiOptions {
