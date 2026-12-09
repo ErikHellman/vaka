@@ -165,22 +165,15 @@ async fn dispatch(state: &AppState, p: &Principal, msg: Value) -> Option<Value> 
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}, "resources": {"listChanged": false}},
                     "serverInfo": {"name": "vaka", "title": "Vaka", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": if is_read_only(p) {
-                        format!("{INSTRUCTIONS}\n\nThis connection uses a read-only Vaka token: you can investigate and report, but not resolve, comment, assign, change settings or delete data. Tools that would do so are not listed.")
-                    } else {
-                        INSTRUCTIONS.to_string()
-                    },
+                    "instructions": INSTRUCTIONS,
                 }),
             )
         }
         "ping" => rpc_result(&id, json!({})),
-        "tools/list" => rpc_result(&id, json!({"tools": tools_for(p)})),
+        "tools/list" => rpc_result(&id, json!({"tools": all_tools()})),
         "tools/call" => {
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            if let Some(msg) = read_only_refusal(p, &name) {
-                return Some(rpc_result(&id, json!({"content": [{"type": "text", "text": msg}], "isError": true})));
-            }
             let screenshots = name == "get_feedback" && args.get("include_screenshots").and_then(|v| v.as_bool()).unwrap_or(true);
             match call_tool(state, p, &name, args).await {
                 Ok(v) => {
@@ -917,52 +910,6 @@ fn tool(name: &str, title: &str, desc: &str, props: Vec<(&str, Value)>, required
         "inputSchema": {"type": "object", "properties": m, "required": required},
         "annotations": {"title": title, "readOnlyHint": read_only, "destructiveHint": destructive, "idempotentHint": read_only, "openWorldHint": false},
     })
-}
-
-/// Tools that change something only in an optional mode and check write access themselves,
-/// so read-only tokens keep their read mode (e.g. a dry run).
-const READ_TOKEN_MIXED: &[&str] = &["detect_performance_issues"];
-
-/// Whether a tool needs a write token: it changes something (`readOnlyHint` false) or it
-/// returns data that only write tokens may see (its description says so).
-pub fn needs_write(tool: &Value) -> bool {
-    let name = tool["name"].as_str().unwrap_or("");
-    if READ_TOKEN_MIXED.contains(&name) {
-        return false;
-    }
-    let desc = tool["description"].as_str().unwrap_or("");
-    tool["annotations"]["readOnlyHint"].as_bool() != Some(true)
-        || desc.contains("Needs a write token")
-        || desc.contains("Requires a write token")
-        || desc.contains("Needs write access")
-}
-
-/// Names of the tools a read-only token can't call.
-fn write_tool_names() -> &'static std::collections::HashSet<String> {
-    static NAMES: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| all_tools().iter().filter(|t| needs_write(t)).filter_map(|t| t["name"].as_str().map(String::from)).collect())
-}
-
-/// A read-only API token (scope `read`). MCP only accepts tokens, but users count as not read-only.
-pub fn is_read_only(p: &Principal) -> bool {
-    matches!(p, Principal::Token { write: false, .. })
-}
-
-/// The tools this principal sees in tools/list: read-only tokens don't see write tools at all,
-/// so an org-wide read-only connector offers agents nothing they would be refused.
-pub fn tools_for(p: &Principal) -> Vec<Value> {
-    let all = all_tools();
-    if !is_read_only(p) {
-        return all;
-    }
-    all.into_iter().filter(|t| !needs_write(t)).collect()
-}
-
-/// Refuse a write tool for a read-only token before any handler runs (defense in depth:
-/// handlers check write access too).
-fn read_only_refusal(p: &Principal, name: &str) -> Option<String> {
-    (is_read_only(p) && write_tool_names().contains(name))
-        .then(|| format!("`{name}` changes data or needs write access, and this Vaka token is read-only. Ask someone with a write token to do it."))
 }
 
 /// Every tool: the core list plus those defined in feature modules.
@@ -2331,65 +2278,4 @@ Filter by event or issue. get_event and get_issue list them too; read text files
     all.extend(crate::spaninsights::mcp_tools());
     all.push(crate::perfissues::mcp_tool());
     all.into_iter().chain(crate::agents::tool_defs()).collect()
-}
-
-
-#[cfg(test)]
-mod read_only_tests {
-    use super::*;
-
-    fn token(write: bool) -> Principal {
-        Principal::Token { id: "t".into(), name: "team".into(), project_id: None, write }
-    }
-
-    fn names(p: &Principal) -> Vec<String> {
-        tools_for(p).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
-    }
-
-    #[test]
-    fn write_tokens_and_users_see_every_tool() {
-        let all = all_tools().len();
-        assert_eq!(tools_for(&token(true)).len(), all);
-        assert_eq!(tools_for(&Principal::system()).len(), all);
-    }
-
-    #[test]
-    fn read_only_tokens_see_no_write_tools() {
-        let ro = names(&token(false));
-        for w in ["resolve_issue", "comment_issue", "delete_user_data", "create_alert_rule", "create_project", "update_flag", "export_data", "list_exports", "get_export", "list_alert_deliveries", "cleanup_storage", "update_ai_settings"] {
-            assert!(!ro.iter().any(|n| n == w), "{w} listed for a read-only token");
-        }
-        for r in ["list_projects", "list_issues", "get_fix_context", "analytics_summary", "list_feedback", "detect_performance_issues", "query_metric", "agent_runs"] {
-            assert!(ro.iter().any(|n| n == r), "{r} missing for a read-only token");
-        }
-        // Everything a read-only token sees is annotated read-only, except tools with a read mode.
-        for t in tools_for(&token(false)) {
-            let n = t["name"].as_str().unwrap();
-            assert!(t["annotations"]["readOnlyHint"] == true || READ_TOKEN_MIXED.contains(&n), "{n}");
-        }
-    }
-
-    #[test]
-    fn read_only_tokens_are_refused_write_tools_before_dispatch() {
-        assert!(read_only_refusal(&token(false), "resolve_issue").is_some());
-        assert!(read_only_refusal(&token(false), "delete_user_data").is_some());
-        assert!(read_only_refusal(&token(false), "list_issues").is_none());
-        assert!(read_only_refusal(&token(false), "detect_performance_issues").is_none());
-        assert!(read_only_refusal(&token(true), "resolve_issue").is_none());
-    }
-
-    #[test]
-    fn every_write_tool_is_marked() {
-        // A tool that changes data must say so in its annotations, or read-only filtering misses it.
-        for t in all_tools() {
-            let n = t["name"].as_str().unwrap();
-            let d = t["description"].as_str().unwrap();
-            if t["annotations"]["destructiveHint"] == true {
-                assert!(needs_write(&t), "{n} is destructive but not a write tool");
-            }
-            if d.contains("Needs a write token") {
-                assert!(needs_write(&t), "{n}");
-            }
-        }
-    }
 }

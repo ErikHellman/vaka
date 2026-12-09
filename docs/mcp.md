@@ -11,11 +11,6 @@ Use a **read** token for agents that only investigate, and a **write** token for
 also resolve issues, comment, create alert rules or delete user data. A token scoped to all
 projects with write access can create projects.
 
-With a read token, `tools/list` leaves out every tool that changes data or needs write access
-(the write tools below, plus `list_exports`, `get_export` and `list_alert_deliveries`), and
-calling one anyway returns an error before anything runs. `detect_performance_issues` stays
-available for its default dry run.
-
 ## Connect
 
 Claude Code:
@@ -37,33 +32,6 @@ Any client that takes a JSON config:
   }
 }
 ```
-
-## Read-only access for a team, read-write for yourself
-
-One connector sends one credential, so give a team read access and yourself write access with
-two Vaka tokens and two connections:
-
-1. In the Vaka admin UI, open **Tokens** and create a token named e.g. `claude-team`, scope
-   **read**, for all projects (or one project). Copy the `vt_...` value; it is shown once.
-   With the API: `POST /api/v1/tokens` with `{"name": "claude-team", "scope": "read"}`.
-2. Create a second token, e.g. `erik-claude`, scope **write**, for yourself.
-3. **Team (Claude Team or Enterprise):** an Owner opens **Organization settings > Connectors**,
-   adds a custom connector with URL `{{ENDPOINT}}/mcp`, chooses **No sign-in** (or **API key**),
-   and adds the request header `Authorization` with the value `Bearer vt_<read token>`
-   (include `Bearer `). Every member then gets Vaka with read tools only.
-4. **You:** Team plan members can't add personal connectors in claude.ai, and an org
-   connector is shared by everyone, so add your write token to Claude Code on your own machine
-   instead (user scope keeps it out of repositories):
-
-   ```sh
-   claude mcp add --scope user --transport http vaka-write {{ENDPOINT}}/mcp \
-     --header "Authorization: Bearer vt_<write token>"
-   ```
-
-   In Claude Code you then see both servers; the org one only lists read tools.
-
-Revoke a token in **Tokens** to cut off its connector at once. The token list shows when each
-token was last used.
 
 ## Tools
 
