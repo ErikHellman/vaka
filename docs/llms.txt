@@ -34,7 +34,8 @@ Instance: {{ENDPOINT}}
 
 ## Investigate and fix crashes
 
-Connect the MCP server (`{{ENDPOINT}}/mcp`, header `Authorization: Bearer vt_...`).
+Connect the MCP server (`{{ENDPOINT}}/mcp`, header `Authorization: Bearer vt_...`). With a read
+token, write tools (resolve, comment, link, settings, deletes) are not listed and calls to them fail.
 Loop: `list_issues` → `get_fix_context` (in-app frames with repository source links pinned to the
 release's commit, breadcrumbs, tags, `suspect_commits`, `owners`, already linked PRs) → fix, with
 `Fixes <SHORT-ID>` in the commit message → `link_issue` with the PR URL → `comment_issue` with the

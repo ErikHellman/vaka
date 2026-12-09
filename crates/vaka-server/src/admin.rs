@@ -1235,7 +1235,7 @@ async fn render_tokens(
                 div.flash { "New token (copy it now, it won't be shown again): " br; code { (t) } }
             }
             @if let Some(f) = flash { @if let Some(e) = f.strip_prefix("error:") { div.flash.err { (e) } } @else { div.flash { (f) } } }
-            p.muted { "Tokens authenticate the REST API (" code { "/api/v1" } ") and MCP (" code { "/mcp" } "). Read tokens can only query; write tokens can also triage issues, upload debug files and create alert rules." }
+            p.muted { "Tokens authenticate the REST API (" code { "/api/v1" } ") and MCP (" code { "/mcp" } "). Read tokens can only query, and MCP clients using one see no write tools (good for a shared team connector); write tokens can also triage issues, upload debug files and create alert rules." }
             div.card { table {
                 tr { th { "Name" } th { "Token" } th { "Project" } th { "Scope" } th { "Last used" } th {} }
                 @for r in &rows {

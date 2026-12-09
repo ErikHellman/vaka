@@ -46,7 +46,7 @@ two Vaka tokens and two connections:
 1. In the Vaka admin UI, open **Tokens** and create a token named e.g. `claude-team`, scope
    **read**, for all projects (or one project). Copy the `vt_...` value; it is shown once.
    With the API: `POST /api/v1/tokens` with `{"name": "claude-team", "scope": "read"}`.
-2. Create a second token, e.g. `erik-claude`, scope **write**, for yourself.
+2. Create a second token for yourself, e.g. `my-claude-code`, scope **write**.
 3. **Team (Claude Team or Enterprise):** an Owner opens **Organization settings > Connectors**,
    adds a custom connector with URL `{{ENDPOINT}}/mcp`, chooses **No sign-in** (or **API key**),
    and adds the request header `Authorization` with the value `Bearer vt_<read token>`
@@ -67,7 +67,7 @@ token was last used.
 
 ## Tools
 
-Read (everything a read token can call):
+Read (everything a read token sees and can call):
 
 | Tool | What it does |
 | --- | --- |
@@ -160,7 +160,7 @@ Read (everything a read token can call):
 | `get_attachment` | One attachment; text files inline (tail or head, up to 1 MB) |
 | `storage_usage` | Disk space used by debug files, attachments, feedback screenshots and replays, and what the next cleanup deletes |
 
-Write:
+Write (needs a write token; read tokens don't see these):
 
 | Tool | What it does |
 | --- | --- |
