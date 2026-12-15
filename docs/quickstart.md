@@ -16,6 +16,8 @@ for Postgres, TLS and other options.
 
 Sign in at `http://localhost:8080/ui` with the admin account from `.env`, open **Tokens** and
 create a token. Pick **write** and **all projects** for an agent that will set up projects.
+Pick **read** for agents or teammates that should only investigate: they then see no write
+tools ([sharing read-only access](mcp.md#read-only-access-for-a-team-read-write-for-yourself)).
 Tokens start with `vt_` and are shown once.
 
 ## 3. Connect your coding agent
