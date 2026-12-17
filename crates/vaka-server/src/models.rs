@@ -20,7 +20,16 @@ pub struct SdkInfo {
 pub struct Batch {
     #[serde(default)]
     pub sdk: Option<SdkInfo>,
+    /// What the SDK observed about its runtime (browser automation).
+    #[serde(default)]
+    pub client: Option<ClientInfo>,
     pub items: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ClientInfo {
+    #[serde(default)]
+    pub automation: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

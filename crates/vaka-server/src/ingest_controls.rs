@@ -40,8 +40,24 @@ pub struct Filters {
     pub legacy_browsers: bool,
     /// Drop errors caused by browser extensions.
     pub browser_extensions: bool,
-    /// Drop errors and spans from web crawlers too (analytics events from crawlers are always dropped).
+    /// Drop errors and spans from bots too (analytics events, sessions and replays from the
+    /// classes on in `bots` are always dropped).
     pub web_crawlers: bool,
+    /// Which bot classes are dropped: automation, preview_renderer, performance_audit,
+    /// link_unfurler, monitor, crawler. All on by default.
+    pub bots: crate::bots::BotSwitches,
+    /// Count would-be bot, hostname and user agent drops as `report_only` and keep the items.
+    pub bots_report_only: bool,
+    /// When not empty, drop items from pages whose host matches none of these globs.
+    pub allowed_hostnames: Vec<String>,
+    /// Drop items from pages whose host matches one of these globs.
+    pub blocked_hostnames: Vec<String>,
+    /// Drop items from preview and branch deploy hosts (Netlify, Vercel, Cloudflare Pages, Render).
+    pub preview_deployments: bool,
+    /// Drop items whose user agent matches one of these globs.
+    pub blocked_user_agents: Vec<String>,
+    /// Never treat a user agent matching one of these globs as a bot (your own synthetic tests).
+    pub allowed_user_agents: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -97,7 +113,16 @@ impl Settings {
             return Err("spike_protection.min_per_minute must be at least 10".into());
         }
         let f = &self.filters;
-        for list in [&f.releases, &f.environments, &f.error_messages, &f.error_types] {
+        for list in [
+            &f.releases,
+            &f.environments,
+            &f.error_messages,
+            &f.error_types,
+            &f.allowed_hostnames,
+            &f.blocked_hostnames,
+            &f.blocked_user_agents,
+            &f.allowed_user_agents,
+        ] {
             if list.len() > 100 || list.iter().any(|g| g.trim().is_empty() || g.len() > 500) {
                 return Err("filter lists take at most 100 non-empty globs of up to 500 characters".into());
             }
@@ -219,6 +244,47 @@ fn is_legacy_browser(ua: &str) -> bool {
     }
 }
 
+/// The host of the page an item came from, when it says.
+fn page_host(raw: &Value) -> Option<String> {
+    let url = raw["url"].as_str().filter(|u| !u.is_empty()).or_else(|| raw["request"]["url"].as_str())?;
+    url::Url::parse(url).ok()?.host_str().map(str::to_lowercase)
+}
+
+/// Is a web analytics event (it carries the page URL)?
+fn is_web(raw: &Value) -> bool {
+    raw["url"].as_str().is_some_and(|u| !u.is_empty())
+}
+
+/// Does a bot class drop this item type? Analytics (events, sessions) always; errors, spans and
+/// the rest only with `web_crawlers`. Crawlers keep their original scope: web events only.
+fn bot_applies(f: &Filters, ty: &str, class: crate::bots::BotClass, raw: &Value) -> bool {
+    use crate::bots::BotClass;
+    match ty {
+        "event" => class != BotClass::Crawler || is_web(raw) || f.web_crawlers,
+        "session" => class != BotClass::Crawler || f.web_crawlers,
+        _ => f.web_crawlers,
+    }
+}
+
+/// The bot reason for a request, if its class is on and the UA isn't allowed.
+pub fn bot_reason(f: &Filters, ctx: &RequestCtx) -> Option<crate::bots::BotClass> {
+    if !f.allowed_user_agents.is_empty() && !ctx.user_agent.is_empty() && wild_any(&f.allowed_user_agents, &ctx.user_agent) {
+        return None;
+    }
+    crate::bots::classify(&ctx.user_agent, &ctx.automation).filter(|c| f.bots.enabled(*c))
+}
+
+/// Reasons that `bots_report_only` turns into counts instead of drops. Crawlers were always
+/// dropped before, so they stay dropped.
+fn report_only_reason(reason: &str) -> bool {
+    reason.starts_with("bot_") || matches!(reason, "hostname" | "preview_deployment" | "user_agent")
+}
+
+/// Reasons worth keeping a sample of, to spot a wrong rule.
+fn sampled_reason(reason: &str) -> bool {
+    report_only_reason(reason) || reason == "web_crawler"
+}
+
 fn is_localhost(raw: &Value, ctx: &RequestCtx) -> bool {
     if ctx.ip.map(|ip| ip.is_loopback()).unwrap_or(false) {
         return true;
@@ -253,11 +319,28 @@ pub fn filter_reason(c: &Compiled, ty: &str, raw: &Value, ctx: &RequestCtx) -> O
     if f.localhost && is_localhost(raw, ctx) {
         return Some("localhost");
     }
+    if let Some(host) = page_host(raw) {
+        if !f.allowed_hostnames.is_empty() && !wild_any(&f.allowed_hostnames, &host) {
+            return Some("hostname");
+        }
+        if !f.blocked_hostnames.is_empty() && wild_any(&f.blocked_hostnames, &host) {
+            return Some("hostname");
+        }
+        if f.preview_deployments && crate::bots::is_preview_host(&host) {
+            return Some("preview_deployment");
+        }
+    }
+    let ua_allowed = !f.allowed_user_agents.is_empty() && !ctx.user_agent.is_empty() && wild_any(&f.allowed_user_agents, &ctx.user_agent);
+    if !ua_allowed && !f.blocked_user_agents.is_empty() && !ctx.user_agent.is_empty() && wild_any(&f.blocked_user_agents, &ctx.user_agent) {
+        return Some("user_agent");
+    }
     if f.legacy_browsers && is_legacy_browser(&ctx.user_agent) {
         return Some("legacy_browser");
     }
-    if f.web_crawlers && ty != "event" && !ctx.user_agent.is_empty() && crate::ingest::parse_ua(&ctx.user_agent).bot {
-        return Some("web_crawler");
+    if let Some(class) = bot_reason(f, ctx) {
+        if bot_applies(f, ty, class, raw) {
+            return Some(class.reason());
+        }
     }
     if ty == "error" {
         let exc = first_exception(raw);
@@ -351,7 +434,14 @@ fn spike_take(project_id: &str, ty: &str, sp: &SpikeProtection, now: i64) -> (bo
 /// Decide what happens to one item: filters, then sampling, then spike protection.
 pub fn decide(state: &AppState, project: &ProjectInfo, c: &Compiled, ty: &str, raw: &Value, ctx: &RequestCtx) -> Outcome {
     if let Some(reason) = filter_reason(c, ty, raw, ctx) {
-        return Outcome::Filtered(reason);
+        if sampled_reason(reason) {
+            remember(&project.id, ty, reason, ctx, page_host(raw).as_deref().unwrap_or(""));
+        }
+        if c.settings.filters.bots_report_only && report_only_reason(reason) {
+            record(&project.id, ty, "report_only", reason, 1);
+        } else {
+            return Outcome::Filtered(reason);
+        }
     }
     if let Some(rate) = c.settings.sample_rates.get(ty) {
         if !sampled_in(*rate, sample_key(ty, raw).as_deref()) {
@@ -369,6 +459,68 @@ pub fn decide(state: &AppState, project: &ProjectInfo, c: &Compiled, ty: &str, r
         }
     }
     Outcome::Keep
+}
+
+/// Should a replay segment be refused as coming from a bot? Returns the reason.
+pub fn replay_filter(project_id: &str, c: &Compiled, ctx: &RequestCtx) -> Option<&'static str> {
+    let f = &c.settings.filters;
+    let ua_allowed = !f.allowed_user_agents.is_empty() && !ctx.user_agent.is_empty() && wild_any(&f.allowed_user_agents, &ctx.user_agent);
+    let reason = if !ua_allowed && !f.blocked_user_agents.is_empty() && !ctx.user_agent.is_empty() && wild_any(&f.blocked_user_agents, &ctx.user_agent) {
+        "user_agent"
+    } else {
+        bot_reason(f, ctx)?.reason()
+    };
+    remember(project_id, "replay", reason, ctx, "");
+    if f.bots_report_only && report_only_reason(reason) {
+        record(project_id, "replay", "report_only", reason, 1);
+        return None;
+    }
+    record(project_id, "replay", "filtered", reason, 1);
+    Some(reason)
+}
+
+// ---------------------------------------------------------------------------
+// Recently dropped user agents (per server, in memory)
+// ---------------------------------------------------------------------------
+
+const RECENT_PER_PROJECT: usize = 20;
+const RECENT_MAX_PROJECTS: usize = 10_000;
+
+#[derive(Debug, Clone, Serialize)]
+struct RecentDrop {
+    time: String,
+    item_type: String,
+    reason: &'static str,
+    user_agent: String,
+    host: String,
+}
+
+static RECENT: Lazy<Mutex<HashMap<String, std::collections::VecDeque<RecentDrop>>>> = Lazy::new(Default::default);
+
+fn remember(project_id: &str, ty: &str, reason: &'static str, ctx: &RequestCtx, host: &str) {
+    let mut ua: String = ctx.user_agent.chars().take(300).collect();
+    if !ctx.automation.is_empty() {
+        ua = format!("{ua} [sdk: {}]", ctx.automation);
+    }
+    let entry = RecentDrop { time: iso_time(now_ms()), item_type: ty.chars().take(32).collect(), reason, user_agent: ua, host: host.chars().take(255).collect() };
+    let mut map = RECENT.lock().unwrap();
+    if !map.contains_key(project_id) && map.len() >= RECENT_MAX_PROJECTS {
+        return;
+    }
+    let q = map.entry(project_id.to_string()).or_default();
+    // Many items of one batch share a UA: keep the sample varied.
+    if q.back().is_some_and(|l| l.user_agent == entry.user_agent && l.reason == entry.reason && l.host == entry.host) {
+        q.back_mut().unwrap().time = entry.time;
+        return;
+    }
+    if q.len() >= RECENT_PER_PROJECT {
+        q.pop_front();
+    }
+    q.push_back(entry);
+}
+
+fn recent(project_id: &str) -> Vec<RecentDrop> {
+    RECENT.lock().unwrap().get(project_id).map(|q| q.iter().rev().cloned().collect()).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -541,7 +693,8 @@ pub async fn stats(state: &AppState, p: &Principal, project: &str, since: Option
         "until": iso_time(to),
         "by_type": by_type,
         "dropped_by_reason": reasons,
-        "note": "Outcomes: accepted, filtered (inbound filters), sampled, spike (spike protection), rate_limited, invalid. Counts are written every 10 seconds.",
+        "recent_filtered": recent(&proj.id),
+        "note": "Outcomes: accepted, filtered (inbound filters), sampled, spike (spike protection), rate_limited, invalid, report_only (would have been filtered; bots_report_only is on). Filter reasons for bots: bot_automation, bot_preview_renderer, bot_performance_audit, bot_link_unfurler, bot_monitor, web_crawler; and hostname, preview_deployment, user_agent. recent_filtered is a sample of the latest bot, hostname and user agent drops seen by this server (newest first). Counts are written every 10 seconds.",
     });
     if let Some(iv) = interval {
         let secs = crate::timeseries::parse_interval(Some(iv), from, to)?.seconds();
@@ -572,7 +725,7 @@ mod tests {
     use std::net::IpAddr;
 
     fn ctx(ip: &str, ua: &str) -> RequestCtx {
-        RequestCtx { ip: ip.parse::<IpAddr>().ok(), user_agent: ua.into(), country: String::new(), sdk: Default::default() }
+        RequestCtx { ip: ip.parse::<IpAddr>().ok(), user_agent: ua.into(), country: String::new(), sdk: Default::default(), automation: String::new() }
     }
 
     fn compiled(s: Settings) -> Compiled {
@@ -612,6 +765,110 @@ mod tests {
         assert_eq!(filter_reason(&c, "error", &json!({"message": "m"}), &modern), None);
         let ext = json!({"exception": {"type": "TypeError", "value": "x", "stacktrace": [{"function": "f", "abs_path": "chrome-extension://abc/content.js"}]}});
         assert_eq!(filter_reason(&c, "error", &ext, &modern), Some("browser_extension"));
+    }
+
+    const HEADLESS: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36";
+    const GOOGLEBOT: &str = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+    const CHROME: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    #[test]
+    fn bots_drop_analytics_by_default_and_errors_only_with_web_crawlers() {
+        let c = compiled(Settings::default());
+        let pv = json!({"type": "event", "name": "pageview", "url": "https://kunveno.io/"});
+        assert_eq!(filter_reason(&c, "event", &pv, &ctx("203.0.113.5", HEADLESS)), Some("bot_automation"));
+        assert_eq!(filter_reason(&c, "session", &json!({"session_id": "s"}), &ctx("203.0.113.5", HEADLESS)), Some("bot_automation"));
+        assert_eq!(filter_reason(&c, "event", &pv, &ctx("203.0.113.5", GOOGLEBOT)), Some("web_crawler"));
+        // Crawlers keep their old scope: web events only.
+        assert_eq!(filter_reason(&c, "session", &json!({"session_id": "s"}), &ctx("203.0.113.5", GOOGLEBOT)), None);
+        assert_eq!(filter_reason(&c, "event", &pv, &ctx("203.0.113.5", CHROME)), None);
+        let err = json!({"message": "boom", "url": "https://kunveno.io/"});
+        assert_eq!(filter_reason(&c, "error", &err, &ctx("203.0.113.5", HEADLESS)), None);
+        // The SDK's own report counts even with a normal UA.
+        let mut auto = ctx("203.0.113.5", CHROME);
+        auto.automation = "webdriver".into();
+        assert_eq!(filter_reason(&c, "event", &pv, &auto), Some("bot_automation"));
+
+        let c = compiled(Settings { filters: Filters { web_crawlers: true, ..Default::default() }, ..Default::default() });
+        assert_eq!(filter_reason(&c, "error", &err, &ctx("203.0.113.5", HEADLESS)), Some("bot_automation"));
+        assert_eq!(filter_reason(&c, "span", &json!({"trace_id": "t"}), &ctx("203.0.113.5", GOOGLEBOT)), Some("web_crawler"));
+    }
+
+    #[test]
+    fn bot_switches_and_allowed_user_agents() {
+        let mut f = Filters::default();
+        f.bots.automation = false;
+        let c = compiled(Settings { filters: f, ..Default::default() });
+        let pv = json!({"url": "https://kunveno.io/"});
+        assert_eq!(filter_reason(&c, "event", &pv, &ctx("203.0.113.5", HEADLESS)), None);
+        assert_eq!(filter_reason(&c, "event", &pv, &ctx("203.0.113.5", GOOGLEBOT)), Some("web_crawler"));
+        let c = compiled(Settings { filters: Filters { allowed_user_agents: vec!["*MySyntheticTest*".into()], ..Default::default() }, ..Default::default() });
+        assert_eq!(filter_reason(&c, "event", &pv, &ctx("203.0.113.5", &format!("{HEADLESS} MySyntheticTest/1"))), None);
+        // A partial `bots` object keeps the other classes on.
+        let s: Settings = serde_json::from_value(json!({"filters": {"bots": {"monitor": false}}})).unwrap();
+        assert!(!s.filters.bots.monitor && s.filters.bots.automation && s.filters.bots.crawler);
+        // Settings saved before this field existed keep every class on.
+        let s: Settings = serde_json::from_value(json!({"filters": {"localhost": true}})).unwrap();
+        assert_eq!(s.filters.bots, crate::bots::BotSwitches::default());
+    }
+
+    #[test]
+    fn hostname_and_user_agent_rules() {
+        let c = compiled(Settings {
+            filters: Filters {
+                allowed_hostnames: vec!["jarnvidr.hellsoft.se".into(), "*.hellsoft.se".into()],
+                blocked_user_agents: vec!["*MyRenderer/*".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let real = ctx("203.0.113.5", CHROME);
+        assert_eq!(filter_reason(&c, "event", &json!({"url": "https://jarnvidr.hellsoft.se/play"}), &real), None);
+        assert_eq!(filter_reason(&c, "event", &json!({"url": "https://jarnvidr.pages.dev/"}), &real), Some("hostname"));
+        assert_eq!(filter_reason(&c, "error", &json!({"message": "m", "request": {"url": "https://jarnvidr.pages.dev/x"}}), &real), Some("hostname"));
+        // Items without a page URL (backend, mobile) are not affected.
+        assert_eq!(filter_reason(&c, "error", &json!({"message": "m"}), &real), None);
+        assert_eq!(filter_reason(&c, "event", &json!({"url": "https://jarnvidr.hellsoft.se/"}), &ctx("203.0.113.5", "Mozilla/5.0 MyRenderer/2.0")), Some("user_agent"));
+
+        let c = compiled(Settings { filters: Filters { blocked_hostnames: vec!["*.netlify.app".into()], preview_deployments: true, ..Default::default() }, ..Default::default() });
+        assert_eq!(filter_reason(&c, "event", &json!({"url": "https://kunveno.netlify.app/"}), &real), Some("hostname"));
+        let c = compiled(Settings { filters: Filters { preview_deployments: true, ..Default::default() }, ..Default::default() });
+        assert_eq!(filter_reason(&c, "event", &json!({"url": "https://deploy-preview-7--kunveno.netlify.app/"}), &real), Some("preview_deployment"));
+        assert_eq!(filter_reason(&c, "event", &json!({"url": "https://kunveno.netlify.app/"}), &real), None);
+    }
+
+    #[test]
+    fn report_only_and_recent_sample() {
+        let c = compiled(Settings { filters: Filters { bots_report_only: true, ..Default::default() }, ..Default::default() });
+        let pid = "p-report-only";
+        let pv = json!({"url": "https://kunveno.io/"});
+        let mut seen = std::collections::HashSet::new();
+        for (ua, want) in [(HEADLESS, None), (GOOGLEBOT, Some("web_crawler"))] {
+            let reason = filter_reason(&c, "event", &pv, &ctx("203.0.113.5", ua)).unwrap();
+            seen.insert(reason);
+            remember(pid, "event", reason, &ctx("203.0.113.5", ua), "kunveno.io");
+            let dropped = !(c.settings.filters.bots_report_only && report_only_reason(reason));
+            assert_eq!(dropped.then_some(reason), want, "{ua}");
+        }
+        let r = recent(pid);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].reason, "web_crawler");
+        assert_eq!(r[1].reason, "bot_automation");
+        // Repeats of the same UA fold into one entry.
+        remember(pid, "event", "web_crawler", &ctx("203.0.113.5", GOOGLEBOT), "kunveno.io");
+        assert_eq!(recent(pid).len(), 2);
+        for i in 0..30 {
+            remember(pid, "event", "user_agent", &ctx("203.0.113.5", &format!("ua-{i}")), "");
+        }
+        assert_eq!(recent(pid).len(), RECENT_PER_PROJECT);
+    }
+
+    #[test]
+    fn replay_filter_refuses_bots() {
+        let c = compiled(Settings::default());
+        assert_eq!(replay_filter("p-replay", &c, &ctx("203.0.113.5", HEADLESS)), Some("bot_automation"));
+        assert_eq!(replay_filter("p-replay", &c, &ctx("203.0.113.5", CHROME)), None);
+        let c = compiled(Settings { filters: Filters { bots_report_only: true, ..Default::default() }, ..Default::default() });
+        assert_eq!(replay_filter("p-replay", &c, &ctx("203.0.113.5", HEADLESS)), None);
     }
 
     #[test]
@@ -655,6 +912,9 @@ mod tests {
         assert!(s.validate().is_err());
         let mut s = Settings::default();
         s.filters.ip_ranges = vec!["nope".into()];
+        assert!(s.validate().is_err());
+        let mut s = Settings::default();
+        s.filters.allowed_hostnames = vec!["  ".into()];
         assert!(s.validate().is_err());
         let mut s = Settings::default();
         s.sample_rates.insert("span".into(), 0.1);

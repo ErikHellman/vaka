@@ -1,0 +1,48 @@
+# Refreshes the bundled crawler user-agent patterns (crates/vaka-server/data/crawler-patterns.json)
+# from monperrus/crawler-user-agents (MIT). Only the `pattern` fields are kept.
+name: Crawler patterns
+
+on:
+  schedule:
+    - cron: "41 5 5 * *" # the 5th of each month
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bots-${{ github.ref }}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and extract patterns
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/cua.json https://raw.githubusercontent.com/monperrus/crawler-user-agents/master/crawler-user-agents.json
+          python3 - <<'PY'
+          import json, re
+          entries = json.load(open("/tmp/cua.json"))
+          patterns = sorted({e["pattern"] for e in entries})
+          assert len(patterns) > 1000, len(patterns)
+          for p in patterns:
+              re.compile(p)
+          json.dump(patterns, open("crates/vaka-server/data/crawler-patterns.json", "w"), indent=0)
+          print("patterns:", len(patterns))
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check no real browser is flagged
+        run: cargo test -p vaka-server --locked -- bots::
+      - name: Commit if changed
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- crates/vaka-server/data/crawler-patterns.json; then
+            echo "already up to date"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crates/vaka-server/data/crawler-patterns.json
+          git commit -m "Update crawler user-agent patterns"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

@@ -1818,7 +1818,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "update_ingest_settings",
             "Update ingest settings",
-            "Change what Vaka keeps at ingest. Each part given replaces only the fields given (sample_rates is replaced whole). filters: {releases, environments, error_messages, error_types (case-insensitive globs), ip_ranges (CIDRs), localhost, legacy_browsers, browser_extensions, web_crawlers (booleans)}. sample_rates: {error|event|span|<item type>: 0..1} (sessions can't be sampled; spans are sampled per trace, events per session). spike_protection: {enabled, multiplier (default 10), min_per_minute (default 1000)}: drop items above multiplier x the recent per-minute average and fire ingest_spike alerts. Dropped items are counted in ingest_stats. Needs a write token.",
+            "Change what Vaka keeps at ingest. Each part given replaces only the fields given (sample_rates is replaced whole). filters: {releases, environments, error_messages, error_types, allowed_hostnames, blocked_hostnames, blocked_user_agents, allowed_user_agents (case-insensitive globs), ip_ranges (CIDRs), localhost, legacy_browsers, browser_extensions, web_crawlers, preview_deployments, bots_report_only (booleans), bots: {automation, preview_renderer, performance_audit, link_unfurler, monitor, crawler} (booleans, all on by default)}. Bots (headless browsers, deploy-preview screenshotters, Lighthouse, link unfurlers, uptime monitors, crawlers) are dropped from analytics events, sessions and replays; web_crawlers also drops their errors and spans. allowed_hostnames, when set, drops web items from any other page host (deploy previews, copies of the site). bots_report_only counts would-be bot/host/UA drops as report_only and keeps them. sample_rates: {error|event|span|<item type>: 0..1} (sessions can't be sampled; spans are sampled per trace, events per session). spike_protection: {enabled, multiplier (default 10), min_per_minute (default 1000)}: drop items above multiplier x the recent per-minute average and fire ingest_spike alerts. Dropped items are counted in ingest_stats. Needs a write token.",
             vec![
                 ("project", project()),
                 ("filters", json!({"type": "object", "description": "Inbound filters to change"})),
@@ -1832,7 +1832,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "ingest_stats",
             "Ingest stats",
-            "How many items were accepted, filtered (by reason), sampled out, dropped by spike protection, rate limited or invalid, per item type; with interval, also over time. Use it to answer 'why is data missing?' or to check a filter works.",
+            "How many items were accepted, filtered (by reason), sampled out, dropped by spike protection, rate limited or invalid, per item type; with interval, also over time. recent_filtered lists the latest dropped bot user agents and page hosts. Use it to answer 'why is data missing?' or to check a filter works (e.g. that preview screenshots or headless browsers are filtered).",
             vec![
                 ("project", project()),
                 ("since", prop("string", "Start: ISO time or relative like 24h, 7d (default 24h)")),
