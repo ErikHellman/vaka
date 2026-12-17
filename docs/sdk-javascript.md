@@ -19,10 +19,11 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `captureErrors` | `true` | Uncaught errors and unhandled rejections |
 | `breadcrumbs` | `true` | Clicks, navigation, console warnings/errors, and fetch requests (`http` with method, URL, status and duration) |
 | `sessions` | `true` | A per-tab session id (in `sessionStorage`, rotated after 30 idle minutes) on every item, for session timelines. No cookies, nothing shared across tabs or sites |
+| `cookie` | `false` | Keep a random visitor id in a long-lived first-party cookie (`vaka_vid`, 365 days, renewed on each load) so returning visitors are recognised across days. `true`, or `{ days, domain, name }` (`domain: '.example.com'` shares it across subdomains). See [Returning visitors](#returning-visitors-cookie) |
 | `tracesSampleRate` | `0` | Fraction of page loads to trace: a `pageload` span (with FCP), `resource.script` / `resource.css` spans for render-blocking files (Chromium), an `http.client` span per fetch and a `web.vitals` span (LCP, INP, CLS, FCP, TTFB) when the page is hidden. Errors on traced pages carry the trace id |
 | `tracePropagationTargets` | same origin | URL prefixes (or RegExps) whose fetches get a W3C `traceparent` header so your backend can continue the trace |
 | `flags` | `false` | Load feature flags on init (and after `identify`); their values are attached to every item |
-| `distinctId` | session id | Stable id for flag bucketing before `identify()` |
+| `distinctId` | cookie visitor id, else session id | Stable id for flag bucketing before `identify()` |
 | `autocapture` | `true` | Rage clicks, dead clicks, outbound links, file downloads and form submits as `$` events (see [Autocapture](#autocapture)). `false` for none, or an object to turn single signals off |
 | `engagement` | `true` | Send the time each page is visible and focused as `$engagement` when it is hidden or the app navigates, for time on page, session duration and bounce rate ([web analytics](web-analytics.md)) |
 | `errorSampleRate` | `1` | Fraction of errors to send |
@@ -34,7 +35,31 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 Script tag attributes: `data-key`, `data-endpoint`, `data-release`, `data-environment`,
 `data-pageviews="false"`, `data-hash="true"`, `data-errors="false"`,
 `data-ignore-localhost="true"`, `data-traces-sample-rate="0.1"`, `data-flags="true"`, `data-autocapture="false"`, `data-engagement="false"`,
-`data-debug="true"`.
+`data-cookie="true"` (with `data-cookie-days`, `data-cookie-domain`), `data-debug="true"`.
+
+## Returning visitors (cookie)
+
+By default the SDK sets no cookies and Vaka counts visitors with a hash that rotates daily, so the
+same person on two days is two visitors and retention, lifecycle and new vs returning only work
+for identified users. Turn on `cookie` to keep a random visitor id in a first-party cookie instead.
+It is sent as `anon_id` on every item (Vaka hashes it per project before storage, like mobile
+install ids), so the same browser stays one visitor for as long as the cookie lives, and
+`identify()` links that visitor's whole anonymous history to the user.
+
+```js
+init({ key, endpoint, cookie: { days: 365, domain: '.example.com' } });
+
+// Or wait for consent:
+init({ key, endpoint });
+onConsent(() => enableCookies());       // starts sending the persistent visitor id
+onConsentWithdrawn(() => disableCookies()); // deletes the cookie, back to cookieless
+logout(() => { identify(null); resetVisitor(); }); // next person on this browser is a new visitor
+visitorId();                            // the current id, or undefined
+```
+
+This is a tracking cookie: under GDPR/ePrivacy you will usually need the visitor's consent before
+setting it. Safari (ITP) caps cookies set from JavaScript to 7 days, so Safari visitors who stay
+away longer come back as new visitors.
 
 ## Autocapture
 
