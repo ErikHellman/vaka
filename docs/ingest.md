@@ -11,6 +11,10 @@ headers, use `?key=vk_...` in the URL instead.
 
 Optional: `X-Vaka-Sdk: name/version` on the single-kind endpoints below.
 
+Optional: `X-Vaka-Automation: webdriver | headless` when the SDK runs in an automated browser
+(the batch envelope's `client.automation` field says the same). Such items are dropped as bots;
+see [Filtering](filtering.md#bots).
+
 ## Request
 
 ```http
@@ -25,6 +29,8 @@ Content-Encoding: gzip          (optional)
 }
 ```
 
+- `client` is optional: `{"automation": "webdriver"}` (or `"headless"`) from browser SDKs that detect
+  an automated browser.
 - At most 1000 items and 20 MB (after decompression) per request.
 - The body is parsed as JSON regardless of `Content-Type` (so `text/plain` beacons work).
 - Single-kind shortcuts accept one item or an array, without `type`:

@@ -7,6 +7,7 @@ mod anomalies;
 mod api;
 mod auth;
 mod autocapture;
+mod bots;
 mod ch;
 mod channels;
 mod cohort_sync;
@@ -159,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
     maintenance::spawn(state.clone());
     alerts::spawn_spike_detector(state.clone());
     ingest_controls::spawn_flusher(state.clone());
+    bots::warm_up();
     alerts::spawn_digest_scheduler(state.clone());
     alerts::spawn_delivery_worker(state.clone());
     monitors::spawn_scheduler(state.clone());

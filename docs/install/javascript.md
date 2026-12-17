@@ -127,3 +127,17 @@ vaka upload sourcemaps dist --release "$APP_VERSION" --url-prefix /assets
 If nothing arrives: enable `debug: true`, check the browser network tab for
 `/ingest/v1/batch` (expect 202), and make sure a Content-Security-Policy allows
 `connect-src {{ENDPOINT}}` (and `script-src` for option A).
+
+## 6. Keep bots and preview deploys out
+
+Headless browsers, deploy-preview screenshotters (Netlify, Vercel), Lighthouse, link unfurlers and
+uptime monitors are dropped automatically. To also ignore copies of the site on other hosts
+(deploy previews, `*.pages.dev`, staging), list your production domains:
+
+```sh
+curl -X PATCH -H "Authorization: Bearer $VAKA_TOKEN" -H "Content-Type: application/json" \
+  -d '{"filters": {"allowed_hostnames": ["example.com", "*.example.com"]}}' \
+  {{ENDPOINT}}/api/v1/projects/{{PROJECT}}/ingest/settings
+```
+
+or ask an agent to call `update_ingest_settings`. Check what was dropped with `ingest_stats`.

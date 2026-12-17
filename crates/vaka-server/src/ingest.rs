@@ -110,6 +110,8 @@ pub struct RequestCtx {
     pub user_agent: String,
     pub country: String,
     pub sdk: SdkInfo,
+    /// What the SDK saw in the page: `webdriver` or `headless` when the browser is automated.
+    pub automation: String,
 }
 
 /// The client's address. Forwarding headers are only believed when the TCP peer is a trusted
@@ -162,7 +164,10 @@ async fn batch(
     let batch: Batch = serde_json::from_value(v).map_err(|e| {
         IngestError(StatusCode::BAD_REQUEST, format!("expected {{\"sdk\": {{...}}, \"items\": [...]}}: {e}"))
     })?;
-    let ctx = build_ctx(&state, &headers, peer, batch.sdk.unwrap_or_default());
+    let mut ctx = build_ctx(&state, &headers, peer, batch.sdk.unwrap_or_default());
+    if let Some(a) = batch.client.as_ref().and_then(|c| c.automation.as_deref()) {
+        ctx.automation = automation_value(a);
+    }
     accept(&state, &project, &ctx, batch.items, None).await
 }
 
@@ -327,6 +332,15 @@ async fn profile_pprof(
     Ok((StatusCode::ACCEPTED, Json(json!({"accepted": 1, "rejected": []}))).into_response())
 }
 
+/// The SDK's automation report, kept to a short known word.
+fn automation_value(v: &str) -> String {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "" | "none" | "false" | "null" => String::new(),
+        "webdriver" => "webdriver".into(),
+        _ => "headless".into(),
+    }
+}
+
 fn sdk_from_headers(headers: &HeaderMap) -> SdkInfo {
     headers
         .get("x-vaka-sdk")
@@ -411,6 +425,11 @@ async fn replay(
     let _slot = crate::readonly::Pending::try_acquire(1).ok_or_else(read_only_error)?;
     let seg = crate::replay::parse_body(&body).map_err(|e| IngestError(StatusCode::BAD_REQUEST, e))?;
     let ctx = build_ctx(&state, &headers, peer, sdk_from_headers(&headers));
+    let controls = crate::ingest_controls::for_project(&state, &project.id).await;
+    if let Some(reason) = crate::ingest_controls::replay_filter(&project.id, &controls, &ctx) {
+        // 403 tells the SDK to stop recording for this page.
+        return Err(IngestError(StatusCode::FORBIDDEN, format!("replay from this client is filtered ({reason})")));
+    }
     match crate::replay::ingest(&state, &project, &ctx, seg).await {
         Ok(v) => Ok((StatusCode::ACCEPTED, Json(v)).into_response()),
         Err(Reject::Bad(m)) => Err(IngestError(StatusCode::BAD_REQUEST, m)),
@@ -541,6 +560,7 @@ async fn minidump(
 fn build_ctx(state: &AppState, headers: &HeaderMap, peer: SocketAddr, sdk: SdkInfo) -> RequestCtx {
     let ip = client_ip(headers, peer, &state.config.trusted_proxies);
     RequestCtx {
+        automation: headers.get("x-vaka-automation").and_then(|v| v.to_str().ok()).map(automation_value).unwrap_or_default(),
         country: country(state, headers, ip),
         ip,
         user_agent: headers
@@ -721,21 +741,12 @@ async fn accept_items(
                     rejected.push(Rejected { index, error: "event items need a non-empty `name`".into() });
                     continue;
                 }
-                match event_row(project, &e, &salt, ctx) {
-                    Some(row) => {
-                        // An identified event links its visitor to the user (identity merge).
-                        if let Some(link) = crate::people::implicit_identity(project, &row.visitor_id, &row.user_id, &row.timestamp) {
-                            let _ = state.work_tx.try_send(Work::Identity(link));
-                        }
-                        Work::Event(Box::new(row))
-                    }
-                    None => {
-                        // Bots are dropped silently; count them as accepted.
-                        crate::ingest_controls::record(&project.id, "event", "filtered", "web_crawler", 1);
-                        accepted += 1;
-                        continue;
-                    }
+                let row = event_row(project, &e, &salt, ctx);
+                // An identified event links its visitor to the user (identity merge).
+                if let Some(link) = crate::people::implicit_identity(project, &row.visitor_id, &row.user_id, &row.timestamp) {
+                    let _ = state.work_tx.try_send(Work::Identity(link));
                 }
+                Work::Event(Box::new(row))
             }
             Item::Span(sp) => match crate::perf::span_row(project, &sp, now_ms()) {
                 Ok(row) => Work::Span(Box::new(row)),
@@ -987,12 +998,9 @@ fn session_row(project: &ProjectInfo, s: &SessionItem, salt: &str, ctx: &Request
     }
 }
 
-fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx) -> Option<EventRow> {
+fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx) -> EventRow {
+    // Bots were already dropped by the inbound filters (ingest_controls::filter_reason).
     let ua = parse_ua(&ctx.user_agent);
-    let is_web = e.url.is_some();
-    if ua.bot && is_web {
-        return None;
-    }
     let ts = e.timestamp.as_ref().and_then(parse_timestamp).unwrap_or_else(now_ms);
     let (hostname, path, query) = match e.url.as_deref().and_then(|u| url::Url::parse(u).ok()) {
         Some(u) => (
@@ -1029,7 +1037,7 @@ fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx)
     if let Some(screen) = &e.screen {
         props.entry("screen".into()).or_insert_with(|| screen.clone());
     }
-    Some(EventRow {
+    let mut row = EventRow {
         event_id: e.event_id.clone().filter(|i| uuid::Uuid::parse_str(i).is_ok()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         project_id: project.id.clone(),
         timestamp: ch_time(ts),
@@ -1063,13 +1071,11 @@ fn event_row(project: &ProjectInfo, e: &EventItem, salt: &str, ctx: &RequestCtx)
         flags: crate::models::flag_map(&e.flags),
         groups: crate::people::group_map(&e.groups),
         retention_days: project.retention_days as u16,
-    })
-    .map(|mut r| {
-        if r.event_id.is_empty() {
-            r.event_id = new_id();
-        }
-        r
-    })
+    };
+    if row.event_id.is_empty() {
+        row.event_id = new_id();
+    }
+    row
 }
 
 #[cfg(test)]
