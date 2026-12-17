@@ -45,8 +45,9 @@ SDKs expose this as `identify(userId)`, `setUserProperties({...})` and `group(ty
 `identity=auto` (the default for retention, stickiness, lifecycle and cohorts, and available for
 funnels and paths) counts a person by user id, and attributes anonymous events to the user that
 visitor later identified as. A device used by several people is attributed to the user it
-identified as most recently. Web visitor ids rotate daily (cookieless), so on the web merging
-covers the day the person logged in.
+identified as most recently. Web visitor ids rotate daily (cookieless) by default, so on the web merging
+covers the day the person logged in. With the browser SDK's opt-in `cookie` option the visitor id
+persists, and merging covers all of that browser's earlier visits.
 
 ## Counting groups
 

@@ -41,6 +41,15 @@ export interface Options {
    */
   sessions?: boolean;
   /**
+   * Keep a random visitor id in a long-lived first-party cookie and send it with every item, so the
+   * same browser counts as one visitor across days and Vaka can tell new from returning visitors
+   * (default false: cookieless, the visitor id rotates daily). Pass an object to set the cookie's
+   * lifetime, domain (e.g. `.example.com` to share it across subdomains) or name. This sets a cookie,
+   * so in the EU you may need the visitor's consent first: init without it and call
+   * `enableCookies()` once consent is given.
+   */
+  cookie?: boolean | CookieOptions;
+  /**
    * Fraction of page loads to trace, 0..1 (default 0: no tracing). Traced page loads send a
    * `pageload` span, an `http.client` span per fetch and a `web.vitals` span (LCP, INP, CLS, FCP,
    * TTFB) when the page is hidden. Errors carry the current trace id.
@@ -80,6 +89,15 @@ export interface Options {
   metricsFlushIntervalMs?: number;
   /** Log SDK activity to the console. */
   debug?: boolean;
+}
+
+export interface CookieOptions {
+  /** Cookie name (default `vaka_vid`). */
+  name?: string;
+  /** Lifetime in days, renewed on every page load (default 365). */
+  days?: number;
+  /** Cookie domain, e.g. `.example.com` to share the visitor across subdomains (default: current host). */
+  domain?: string;
 }
 
 export interface Breadcrumb {
@@ -126,6 +144,8 @@ let metricsTimer: ReturnType<typeof setInterval> | undefined;
 let engagement: Engagement | undefined;
 /** `webdriver` or `headless` when the page runs in an automated browser (sent to the server, which drops such data). */
 let automation = '';
+/** Persistent visitor id from the opt-in cookie (sent as `anon_id`). */
+let anonId: string | undefined;
 
 function log(...a: unknown[]) {
   if (opts && opts.debug && typeof console !== 'undefined') console.log('[vaka]', ...a);
@@ -179,6 +199,7 @@ export function init(options: Options): void {
     log('disabled on localhost');
     return;
   }
+  if (opts.cookie) enableCookies(opts.cookie === true ? undefined : opts.cookie);
   if ((opts.tracesSampleRate ?? 0) > 0 && Math.random() < (opts.tracesSampleRate ?? 0)) installTracing();
   if (opts.flags) loadFlags().catch(() => undefined);
   if (opts.captureErrors) installErrorHandlers();
@@ -233,7 +254,7 @@ export function track(name: string, props?: Props): void {
 export function identify(id: string | null): void {
   const changed = (id || undefined) !== userId;
   userId = id || undefined;
-  if (changed && userId && started) enqueue({ type: 'identify', user_id: userId, timestamp: now() });
+  if (changed && userId && started) enqueue({ type: 'identify', user_id: userId, anon_id: anonId, timestamp: now() });
   if (changed && started && opts.flags) loadFlags().catch(() => undefined);
 }
 
@@ -493,8 +514,79 @@ export function sessionId(): string | undefined {
   return s.id;
 }
 
+const COOKIE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+let cookieOpts: CookieOptions | undefined;
+
+function cookieName(): string {
+  const n = cookieOpts?.name;
+  return n && /^[A-Za-z0-9_-]+$/.test(n) ? n : 'vaka_vid';
+}
+
+function writeCookie(value: string, days: number) {
+  if (typeof document === 'undefined') return;
+  let c = `${cookieName()}=${value}; Path=/; Max-Age=${Math.round(days * 86400)}; SameSite=Lax`;
+  const domain = cookieOpts?.domain;
+  if (domain && /^\.?[A-Za-z0-9.-]+$/.test(domain)) c += `; Domain=${domain}`;
+  if (typeof location !== 'undefined' && location.protocol === 'https:') c += '; Secure';
+  try {
+    document.cookie = c;
+  } catch {
+    /* cookies blocked */
+  }
+}
+
+/**
+ * Store a persistent visitor id in a first-party cookie (or reuse the one already there) and send it
+ * with every item from now on, so returning visitors are recognised across days. Use this after the
+ * visitor consents when you init without `cookie`. Returns the visitor id.
+ */
+export function enableCookies(options?: CookieOptions): string | undefined {
+  if (typeof document === 'undefined') return undefined;
+  cookieOpts = options || (opts && typeof opts.cookie === 'object' ? opts.cookie : undefined);
+  const days = cookieOpts?.days && cookieOpts.days > 0 ? cookieOpts.days : 365;
+  let id: string | undefined;
+  try {
+    const name = cookieName();
+    for (const part of document.cookie.split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0 && part.slice(0, i).trim() === name) id = part.slice(i + 1).trim();
+    }
+  } catch {
+    /* cookies blocked */
+  }
+  if (!id || !COOKIE_RE.test(id)) id = uuid();
+  writeCookie(id, days); // renew the expiry on every load
+  anonId = id;
+  log('visitor cookie', id);
+  return id;
+}
+
+/**
+ * Forget the persistent visitor: delete the cookie and go back to the cookieless, daily-rotating
+ * visitor id (e.g. when the visitor withdraws consent).
+ */
+export function disableCookies(): void {
+  if (anonId) writeCookie('', 0);
+  anonId = undefined;
+}
+
+/**
+ * Start a new persistent visitor on this browser (e.g. on logout, so the next person is counted as
+ * a new visitor). Does nothing when cookies are off.
+ */
+export function resetVisitor(): void {
+  if (!anonId) return;
+  anonId = uuid();
+  writeCookie(anonId, cookieOpts?.days && cookieOpts.days > 0 ? cookieOpts.days : 365);
+}
+
+/** The persistent visitor id from the cookie, or undefined when cookies are off. */
+export function visitorId(): string | undefined {
+  return anonId;
+}
+
 function common() {
-  return { release: opts.release, environment: opts.environment, user_id: userId, session_id: sessionId(), flags: activeFlags(), groups: Object.keys(groups).length ? { ...groups } : undefined };
+  return { anon_id: anonId, release: opts.release, environment: opts.environment, user_id: userId, session_id: sessionId(), flags: activeFlags(), groups: Object.keys(groups).length ? { ...groups } : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -515,7 +607,7 @@ function activeFlags(): Record<string, string> | undefined {
 /** Fetch flag values for the current person (user id after identify(), else distinctId or session). */
 export function loadFlags(properties?: Props): Promise<Record<string, FlagValue>> {
   if (!started || disabled || typeof fetch === 'undefined') return Promise.resolve(flagValues || {});
-  const distinct = userId || opts.distinctId || sessionId() || (memFlagId = memFlagId || uuid());
+  const distinct = userId || opts.distinctId || anonId || sessionId() || (memFlagId = memFlagId || uuid());
   return origFetch(`${opts.endpoint}/ingest/v1/flags`, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain', 'X-Vaka-Key': opts.key },
@@ -954,7 +1046,7 @@ function notify<T>(list: Hook<T>, v: T) {
 export const _internal = {
   config: () =>
     started && !disabled
-      ? { key: opts.key, endpoint: opts.endpoint, release: opts.release, environment: opts.environment, userId, debug: !!opts.debug, automation }
+      ? { key: opts.key, endpoint: opts.endpoint, release: opts.release, environment: opts.environment, userId, anonId, debug: !!opts.debug, automation }
       : undefined,
   onBreadcrumb(cb: (b: Breadcrumb) => void): () => void {
     hooks.crumb.push(cb);
@@ -977,6 +1069,8 @@ export function _reset(): void {
   queue = [];
   crumbs = [];
   memSession = undefined;
+  anonId = undefined;
+  cookieOpts = undefined;
   trace = undefined;
   flagValues = undefined;
   flagListeners = [];

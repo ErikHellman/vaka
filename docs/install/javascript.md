@@ -16,7 +16,7 @@ Add this to every page's `<head>`:
 ```
 
 Optional attributes: `data-environment="production"`, `data-hash="true"` (hash routing),
-`data-pageviews="false"`, `data-engagement="false"`, `data-errors="false"`, `data-ignore-localhost="true"`, `data-debug="true"`.
+`data-pageviews="false"`, `data-engagement="false"`, `data-errors="false"`, `data-ignore-localhost="true"`, `data-cookie="true"` (long-lived visitor cookie to recognise returning visitors; may need consent), `data-debug="true"`.
 The global `window.Vaka` exposes the same API as the npm package.
 
 **Option B: npm package** ([`@hellsoft/vaka-browser`](https://www.npmjs.com/package/@hellsoft/vaka-browser), for apps built
