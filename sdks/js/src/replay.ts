@@ -136,6 +136,10 @@ export function startReplay(options: ReplayOptions = {}): void {
     if (typeof console !== 'undefined') console.warn('[vaka] startReplay needs init() first');
     return;
   }
+  if (cfg.automation) {
+    if (cfg.debug && typeof console !== 'undefined') console.log('[vaka] replay off in an automated browser');
+    return;
+  }
   opts = defaults(options);
   const sid = sessionId();
   const saved = load();

@@ -124,6 +124,8 @@ let unhandledListeners: ((eventId: string, error: unknown) => void)[] = [];
 let aggregator: MetricsAggregator | undefined;
 let metricsTimer: ReturnType<typeof setInterval> | undefined;
 let engagement: Engagement | undefined;
+/** `webdriver` or `headless` when the page runs in an automated browser (sent to the server, which drops such data). */
+let automation = '';
 
 function log(...a: unknown[]) {
   if (opts && opts.debug && typeof console !== 'undefined') console.log('[vaka]', ...a);
@@ -131,6 +133,21 @@ function log(...a: unknown[]) {
 
 const now = () => new Date().toISOString();
 const hasWindow = typeof window !== 'undefined';
+
+type NavLike = { webdriver?: boolean; userAgent?: string; languages?: readonly string[] };
+
+/**
+ * Is this an automated browser (Puppeteer, Playwright, Selenium, Cypress, PhantomJS, headless Chrome)?
+ * Returns `webdriver`, `headless` or ''. The server makes the final call and counts what it drops.
+ */
+export function _detectAutomation(nav: NavLike | undefined, win: Record<string, unknown> | undefined): string {
+  if (nav && nav.webdriver === true) return 'webdriver';
+  const ua = (nav && nav.userAgent) || '';
+  if (/HeadlessChrome|PhantomJS|SlimerJS/.test(ua)) return 'headless';
+  if (win && (win.callPhantom || win._phantom || win.__nightmare || win.Cypress || win.domAutomation || win.domAutomationController)) return 'headless';
+  if (nav && Array.isArray(nav.languages) && nav.languages.length === 0 && /Chrome\//.test(ua)) return 'headless';
+  return '';
+}
 
 function uuid(): string {
   const c = hasWindow ? window.crypto : undefined;
@@ -151,6 +168,8 @@ export function init(options: Options): void {
   opts = { autoPageviews: true, captureErrors: true, breadcrumbs: true, errorSampleRate: 1, environment: 'production', metricsFlushIntervalMs: 10000, ...options };
   opts.endpoint = opts.endpoint.replace(/\/+$/, '');
   started = true;
+  automation = _detectAutomation(typeof navigator !== 'undefined' ? (navigator as NavLike) : undefined, hasWindow ? (window as unknown as Record<string, unknown>) : undefined);
+  if (automation) log('automated browser detected:', automation);
   aggregator = new MetricsAggregator(log);
   metricsTimer = setInterval(flushMetrics, opts.metricsFlushIntervalMs!);
   (metricsTimer as { unref?: () => void }).unref?.();
@@ -413,7 +432,7 @@ export function flush(useBeacon = false): Promise<void> {
     return Promise.resolve();
   }
   const items = queue.splice(0, 1000);
-  const body = JSON.stringify({ sdk: SDK, items });
+  const body = JSON.stringify(automation ? { sdk: SDK, client: { automation }, items } : { sdk: SDK, items });
   const url = `${opts.endpoint}/ingest/v1/batch`;
   if (useBeacon && hasWindow && navigator.sendBeacon) {
     const ok = navigator.sendBeacon(`${url}?key=${encodeURIComponent(opts.key)}`, new Blob([body], { type: 'text/plain' }));
@@ -682,7 +701,10 @@ function installPageviews() {
   }
   window.addEventListener('popstate', onNav);
   if (opts.hashRouting) window.addEventListener('hashchange', onNav);
-  if ((document.visibilityState as string) === 'prerender') {
+  if ((document as Document & { prerendering?: boolean }).prerendering) {
+    // Speculative prerender (Speculation Rules): count the view only if the user opens the page.
+    document.addEventListener('prerenderingchange', onNav, { once: true });
+  } else if ((document.visibilityState as string) === 'prerender') {
     document.addEventListener('visibilitychange', onNav, { once: true });
   } else {
     onNav();
@@ -931,7 +953,9 @@ function notify<T>(list: Hook<T>, v: T) {
  */
 export const _internal = {
   config: () =>
-    started && !disabled ? { key: opts.key, endpoint: opts.endpoint, release: opts.release, environment: opts.environment, userId, debug: !!opts.debug } : undefined,
+    started && !disabled
+      ? { key: opts.key, endpoint: opts.endpoint, release: opts.release, environment: opts.environment, userId, debug: !!opts.debug, automation }
+      : undefined,
   onBreadcrumb(cb: (b: Breadcrumb) => void): () => void {
     hooks.crumb.push(cb);
     return () => void (hooks.crumb = hooks.crumb.filter((x) => x !== cb));
@@ -964,6 +988,7 @@ export function _reset(): void {
   lastEvent = undefined;
   unhandledListeners = [];
   backoffUntil = 0;
+  automation = '';
   if (stopAutocapture) stopAutocapture();
   stopAutocapture = undefined;
   if (engagement) engagement.stop();
