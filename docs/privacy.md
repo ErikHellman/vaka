@@ -49,6 +49,9 @@ Before storage, error events are scrubbed (per project, on by default):
 
 SDKs also offer a `beforeSend`-style hook to drop or edit data on the device.
 
+The browser SDK never sends the `#fragment` of a page URL (apps often keep keys or tokens
+there), unless the app turns on `hashRouting`.
+
 ## User feedback
 
 Feedback is text a person chose to send, so it is kept as written, with two exceptions: card

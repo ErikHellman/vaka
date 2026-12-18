@@ -240,6 +240,9 @@ function onEvent(e: Ev, isCheckout: boolean) {
     pendingBytes = 0;
   }
   if (e.type === 3 && (e.data as { source?: number })?.source === 0) lastMutation = e.timestamp;
+  // rrweb's Meta event carries the full page URL; keep the #fragment on the device like every other item.
+  const meta = e.type === 4 ? (e.data as { href?: unknown } | undefined) : undefined;
+  if (meta && typeof meta.href === 'string') e = { ...e, data: { ...meta, href: _internal.scrubUrl(meta.href) } };
   pending.push(e);
   // Size estimate without serializing every event: full snapshots dominate.
   pendingBytes += e.type === 2 ? 200_000 : 200;
@@ -256,7 +259,7 @@ function custom(tag: string, payload: unknown) {
 
 function onCrumb(b: { category?: string; message?: string; level?: string; data?: Record<string, unknown> }) {
   if (b.category === 'ui.click' || b.category === 'error') return;
-  const data = b.category === 'navigation' && typeof location !== 'undefined' ? { ...(b.data || {}), to: location.href } : b.data;
+  const data = b.category === 'navigation' && typeof location !== 'undefined' ? { ...(b.data || {}), to: _internal.scrubUrl(location.href) } : b.data;
   custom('vaka.breadcrumb', { category: b.category, message: b.message, level: b.level, data });
 }
 

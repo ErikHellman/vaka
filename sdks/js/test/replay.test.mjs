@@ -122,3 +122,15 @@ test('unmask and sensitive fields', () => {
   assert.equal(rec.options.maskTextFn('Total 12', el({}, true)), 'Total 12');
   stopReplay();
 });
+
+test('the page URL in the replay meta event loses its #fragment', async () => {
+  const calls = [];
+  const rec = setup(calls);
+  startReplay({ sessionSampleRate: 1 });
+  rec.emit({ type: 4, timestamp: 1, data: { href: 'https://meet.test/room?x=1#key=secret', width: 800 } });
+  await flushReplay();
+  const b = await body(replayCalls(calls)[0].req);
+  const meta = b.events.find((e) => e.type === 4);
+  assert.deepEqual(meta.data, { href: 'https://meet.test/room?x=1', width: 800 });
+  stopReplay();
+});
