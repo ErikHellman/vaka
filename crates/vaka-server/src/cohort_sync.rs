@@ -105,7 +105,19 @@ pub async fn create(state: &AppState, p: &Principal, project: &str, s: SyncIn) -
 pub async fn list(state: &AppState, p: &Principal, project: &str) -> QResult<Value> {
     let proj = project_for(state, p, project).await?;
     let rows = sqlx::query("SELECT * FROM cohort_syncs WHERE project_id = $1 ORDER BY created_at").bind(&proj.id).fetch_all(&state.db).await?;
-    Ok(json!({"project": proj.slug, "syncs": rows.iter().map(sync_json).collect::<Vec<_>>()}))
+    // The URL is where member lists are sent and may carry a secret: readers see only its host.
+    let can_write = p.can_write(&proj.id);
+    let syncs: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut v = sync_json(r);
+            if !can_write {
+                v["url"] = json!(crate::alerts::redact_target("webhook", &r.s("url")));
+            }
+            v
+        })
+        .collect();
+    Ok(json!({"project": proj.slug, "syncs": syncs}))
 }
 
 pub async fn delete(state: &AppState, p: &Principal, project: &str, id: &str) -> QResult<Value> {

@@ -3,4 +3,8 @@
 {$VAKA_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy vaka:8080
+	# Access log to stdout (`docker compose logs caddy`), so there is a record of who called what.
+	# Credentials never appear: Caddy redacts Authorization and Cookie headers, and Vaka takes
+	# no secrets in URLs except the public ingest key.
+	log
 }
