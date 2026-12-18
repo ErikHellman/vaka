@@ -5,6 +5,8 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
+# restic keeps a local cache of the repository index; systemd units have no HOME to put it in.
+Environment=RESTIC_CACHE_DIR=/var/cache/restic
 ExecStart=/opt/vaka/deploy/backup/backup.sh
 Nice=10
 IOSchedulingClass=idle
