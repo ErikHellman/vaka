@@ -29,7 +29,10 @@ export interface Options {
   environment?: string;
   /** Send a pageview on load and on SPA navigation (default true). */
   autoPageviews?: boolean;
-  /** Treat hash changes as navigation (default false). */
+  /**
+   * Treat hash changes as navigation (default false). Unless this is set, the `#fragment` is removed
+   * from every URL the SDK sends, since apps often keep secrets (keys, tokens) there.
+   */
   hashRouting?: boolean;
   /** Capture uncaught errors and unhandled rejections (default true). */
   captureErrors?: boolean;
@@ -402,13 +405,14 @@ export function captureFeedback(f: Feedback): Promise<FeedbackResult | undefined
     tags: { ...tags, ...(f.tags || {}) },
     ...common(),
   };
-  for (const k of Object.keys(item)) if (item[k] === undefined) delete item[k];
+  const final = prepare(item as Item);
+  if (!final) return Promise.resolve(undefined);
   const headers: Record<string, string> = { 'X-Vaka-Key': opts.key, 'X-Vaka-SDK': `${SDK.name}/${SDK.version}` };
   let body: BodyInit;
   const files = (f.attachments || []).filter(Boolean).slice(0, 3);
   if (files.length && typeof FormData !== 'undefined') {
     const form = new FormData();
-    form.append('feedback', JSON.stringify(item));
+    form.append('feedback', JSON.stringify(final));
     files.forEach((b, i) => {
       const ext = b.type === 'image/png' ? 'png' : b.type === 'image/webp' ? 'webp' : 'jpg';
       form.append('screenshot', b, `screenshot-${i + 1}.${ext}`);
@@ -416,7 +420,7 @@ export function captureFeedback(f: Feedback): Promise<FeedbackResult | undefined
     body = form;
   } else {
     headers['Content-Type'] = 'text/plain';
-    body = JSON.stringify(item);
+    body = JSON.stringify(final);
   }
   addBreadcrumb({ category: 'feedback', message: 'user feedback sent' });
   return origFetch(`${opts.endpoint}/ingest/v1/feedback`, { method: 'POST', headers, body })
@@ -650,10 +654,25 @@ function clean(props?: Props): Record<string, string | number | boolean> | undef
   return out;
 }
 
+/** Remove the `#fragment` from a URL unless the app uses hash routing. */
+function scrubUrl(url: string): string;
+function scrubUrl(url: unknown): unknown;
+function scrubUrl(url: unknown): unknown {
+  if (typeof url !== 'string' || opts.hashRouting) return url;
+  const i = url.indexOf('#');
+  return i < 0 ? url : url.slice(0, i);
+}
+
+/** Drop undefined fields, scrub the URL and run beforeSend. Returns null when the item should not be sent. */
+function prepare(item: Item): Item | null {
+  for (const k of Object.keys(item)) if (item[k] === undefined) delete item[k];
+  if ('url' in item) item.url = scrubUrl(item.url);
+  return opts.beforeSend ? opts.beforeSend(item) : item;
+}
+
 function enqueue(item: Item) {
   if (!started || disabled) return;
-  for (const k of Object.keys(item)) if (item[k] === undefined) delete item[k];
-  const final = opts.beforeSend ? opts.beforeSend(item) : item;
+  const final = prepare(item);
   if (!final) return;
   queue.push(final);
   if (queue.length >= MAX_QUEUE || final.type === 'error') {
@@ -1044,6 +1063,7 @@ function notify<T>(list: Hook<T>, v: T) {
  * Not a public API.
  */
 export const _internal = {
+  scrubUrl: (url: string): string => (started ? scrubUrl(url) : url),
   config: () =>
     started && !disabled
       ? { key: opts.key, endpoint: opts.endpoint, release: opts.release, environment: opts.environment, userId, anonId, debug: !!opts.debug, automation }

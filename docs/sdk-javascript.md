@@ -15,7 +15,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `release` | | App version; must match the source map upload |
 | `environment` | `production` | |
 | `autoPageviews` | `true` | Pageview on load and on SPA navigation |
-| `hashRouting` | `false` | Treat hash changes as navigation |
+| `hashRouting` | `false` | Treat hash changes as navigation. When off, the `#fragment` is removed from every URL the SDK sends (events, errors, feedback, replay) |
 | `captureErrors` | `true` | Uncaught errors and unhandled rejections |
 | `breadcrumbs` | `true` | Clicks, navigation, console warnings/errors, and fetch requests (`http` with method, URL, status and duration) |
 | `sessions` | `true` | A per-tab session id (in `sessionStorage`, rotated after 30 idle minutes) on every item, for session timelines. No cookies, nothing shared across tabs or sites |
@@ -28,7 +28,7 @@ Agent-followable install guide: [`/docs/install/javascript`]({{ENDPOINT}}/docs/i
 | `engagement` | `true` | Send the time each page is visible and focused as `$engagement` when it is hidden or the app navigates, for time on page, session duration and bounce rate ([web analytics](web-analytics.md)) |
 | `errorSampleRate` | `1` | Fraction of errors to send |
 | `ignoreLocalhost` | `false` | Send nothing from localhost |
-| `beforeSend` | | `(item) => item \| null` to edit or drop data |
+| `beforeSend` | | `(item) => item \| null` to edit or drop data; runs for every item, including feedback |
 | `metricsFlushIntervalMs` | `10000` | How often aggregated [custom metrics](#custom-metrics) are sent |
 | `debug` | `false` | Log to the console |
 
