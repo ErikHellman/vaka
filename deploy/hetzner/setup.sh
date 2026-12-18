@@ -70,6 +70,17 @@ CONF
 sshd -t
 systemctl reload ssh 2>/dev/null || systemctl restart ssh
 
+step "fail2ban for SSH"
+# Ubuntu's SSH unit is ssh.service; fail2ban's default sshd jail looks for sshd.service and sees nothing.
+cat > /etc/fail2ban/jail.d/vaka-sshd.local <<'CONF'
+[sshd]
+enabled = true
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd
+CONF
+systemctl enable -q fail2ban
+systemctl restart fail2ban
+
 step "Firewall: SSH, HTTP and HTTPS only"
 ufw default deny incoming
 ufw default allow outgoing
