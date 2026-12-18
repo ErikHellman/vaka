@@ -1,0 +1,10 @@
+[Unit]
+Description=Vaka backup (ClickHouse, metadata and files to a restic repository)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/vaka/deploy/backup/backup.sh
+Nice=10
+IOSchedulingClass=idle

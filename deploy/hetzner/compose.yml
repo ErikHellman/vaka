@@ -13,3 +13,5 @@ services:
     environment:
       # Per-query budget for dashboard/API/MCP reads; must fit inside ClickHouse's cap.
       VAKA_CH_MAX_MEMORY_MB: ${VAKA_CH_MAX_MEMORY_MB:-1024}
+  caddy:
+    mem_limit: ${CADDY_MEM_LIMIT:-256m}

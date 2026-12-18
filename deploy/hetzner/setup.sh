@@ -29,12 +29,17 @@ export DEBIAN_FRONTEND=noninteractive
 step "Updating packages"
 apt-get update -q
 apt-get -yq -o Dpkg::Options::=--force-confold upgrade
-apt-get install -yq ca-certificates curl git jq openssl sqlite3 ufw unattended-upgrades
+apt-get install -yq ca-certificates curl fail2ban git jq openssl restic sqlite3 ufw unattended-upgrades
 
 step "Automatic security updates"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'CONF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
+CONF
+# Kernel and libc fixes only take effect after a reboot: do it automatically at a quiet hour.
+cat > /etc/apt/apt.conf.d/52vaka-auto-reboot <<'CONF'
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";
 CONF
 
 step "Admin user $VAKA_USER"

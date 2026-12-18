@@ -17,7 +17,7 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Download and extract patterns
         run: |
           set -euo pipefail
@@ -34,7 +34,7 @@ jobs:
           PY
       - uses: dtolnay/rust-toolchain@stable
       - name: Check no real browser is flagged
-        run: cargo test -p vaka-server --locked -- bots::
+        run: cargo test -p vaka-server --locked -- "bots::"
       - name: Commit if changed
         run: |
           set -euo pipefail

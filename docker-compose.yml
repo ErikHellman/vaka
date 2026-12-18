@@ -15,6 +15,9 @@ services:
     image: ${VAKA_IMAGE:-ghcr.io/erikhellman/vaka}:${VAKA_VERSION:-latest}
     build: .
     restart: unless-stopped
+    # The server runs as an unprivileged user and needs no capabilities.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     ports:
       - "${VAKA_PORT:-8080}:8080"
     env_file: .env
@@ -39,12 +42,16 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-24.8}
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       CLICKHOUSE_USER: vaka
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env (a long random value)}
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./deploy/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      # Where `BACKUP ... TO Disk('backups', ...)` writes; see deploy/backup/.
+      - ./deploy/clickhouse/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro
+      - clickhouse-backups:/backups
     networks:
       vaka:
     ulimits:
@@ -61,7 +68,8 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: vaka
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vaka}
+      # No default: Postgres refuses to start until POSTGRES_PASSWORD is set in .env.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: vaka
     networks:
       vaka:
@@ -77,6 +85,10 @@ services:
     image: caddy:2
     profiles: ["caddy"]
     restart: unless-stopped
+    # Caddy only needs to bind ports 80 and 443.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     ports:
       - "80:80"
       - "443:443"
@@ -102,6 +114,7 @@ networks:
 volumes:
   vaka-data:
   clickhouse-data:
+  clickhouse-backups:
   postgres-data:
   caddy-data:
   caddy-config:
