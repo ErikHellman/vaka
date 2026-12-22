@@ -196,5 +196,5 @@ Then open the form from a "Report a problem" menu item or settings row: `Vaka.sh
 ## Notes
 
 - Do not install another crash reporter alongside Vaka; only one can own the signal handlers reliably.
-- To disable the SDK (e.g. for UI tests), pass `enabled: false` in `Vaka.Options`.
+- To disable the SDK (for example, for UI tests), pass `enabled: false` in `Vaka.Options`.
 - API reference and behaviour: [sdk-ios.md](../sdk-ios.md). Wire format: [ingest.md](../ingest.md).

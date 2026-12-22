@@ -38,7 +38,7 @@ with the same version, by the [`release-dotnet`](../../.github/workflows/release
 5. Keep `<Version>` in `sdks/dotnet/Directory.Build.props` in step with the other SDKs (see [README.md](README.md)); it is only the
    default for local builds, since the workflow always passes the version explicitly.
 
-A published version can't be deleted or replaced, only *unlisted* (nuget.org → package → *Manage* →
+A published version cannot be deleted or replaced, only *unlisted* (nuget.org → package → *Manage* →
 *Listing*). Fix forward with a new version.
 
 ## Building packages locally

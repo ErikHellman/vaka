@@ -59,7 +59,7 @@ Errors are `{"error": "explanation"}` with a 4xx/5xx status. `401` means a missi
 
 A resolved issue that receives a new event is reopened and marked as a regression (and fires
 `regression` alerts). With `resolved_in_release`, events from releases first seen before that
-release don't count (old clients still crashing are expected).
+release do not count (old clients still crashing are expected).
 
 ## AI agents and MCP
 
@@ -381,7 +381,7 @@ See [export](export.md). Write scope.
 | Method & path | Description |
 | --- | --- |
 | `GET /projects/{p}/artifacts` | Uploaded files (`release` filter) |
-| `POST /projects/{p}/artifacts` | Multipart, fields in this order: `kind` (sourcemap\|proguard\|native; dSYMs, ELF and PDB are `native`), `release` (required except for native, which is matched by debug id), `name` (for source maps: URL path of the minified file, e.g. `/assets/app.js`), then `file`. Max 1 GB |
+| `POST /projects/{p}/artifacts` | Multipart, fields in this order: `kind` (sourcemap\|proguard\|native; dSYMs, ELF and PDB are `native`), `release` (required except for native, which is matched by debug id), `name` (for source maps: URL path of the minified file, for example, `/assets/app.js`), then `file`. Max 1 GB |
 | `DELETE /projects/{p}/artifacts/{id}` | Delete |
 | `GET /projects/{p}/storage` | Stored files per kind (debug files, attachments, feedback, replays), `file_retention`, and `pending_cleanup` |
 | `POST /projects/{p}/storage/cleanup` | Apply `file_retention` now (`{"dry_run": true}` only reports; write access). Also runs hourly. See [stored files](storage.md) |
@@ -464,7 +464,7 @@ Files uploaded with error events, and native crash minidumps (sent to `POST /ing
 | `GET /users` | Users |
 | `POST /users/invite` | `{"email", "role": "viewer"\|"member"\|"admin"\|"owner"}`; returns an invite link (also emailed if email is set up) |
 | `PATCH /users/{id}` / `DELETE /users/{id}` | `{"role"?, "disabled"?}` |
-| `GET /admin/read-only`, `PUT /admin/read-only` | Read-only maintenance mode for a metadata database move: `{"enabled": true\|false, "drain_seconds"?}`. Admins and write tokens for all projects. While on, metadata writes return 503 ([self-hosting](self-hosting.md#moving-from-sqlite-to-postgres)) |
+| `GET /admin/read-only`, `PUT /admin/read-only` | Read-only maintenance mode for a metadata database move: `{"enabled": true\|false, "drain_seconds"?}`. Admins and write tokens for all projects. While on, metadata writes return 503 ([self-hosting](self-hosting.md#move-from-sqlite-to-postgres)) |
 
 Roles: **viewer** reads everything, **member** can also triage issues and upload debug files,
 **admin** manages projects, tokens, users and alerts, **owner** is an admin who can manage other owners.

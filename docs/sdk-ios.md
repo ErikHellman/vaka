@@ -74,7 +74,7 @@ let r = try await Vaka.captureFeedback(Vaka.Feedback(message: text, email: email
 | --- | --- | --- |
 | `screenshot` | `true` | Attach a screenshot of the key window; the user can remove it |
 | `askEmail` | `true` | Show the optional email field |
-| `email` | | Prefill the email, e.g. for signed-in users |
+| `email` | | Prefill the email, for example, for signed-in users |
 | `crashPrompt` | `false` | With `installFeedback`: after a crash, ask on the next launch what the user was doing |
 | `hangPrompt` | `true` | With `crashPrompt`: also ask when the app recovers from a hang (or was killed while hung) |
 | `tags` | | Tags added to feedback sent from the form |
@@ -90,7 +90,7 @@ let r = try await Vaka.captureFeedback(Vaka.Feedback(message: text, email: email
 - Crash prompt: shown at most once per app run, when the app is active and has a window. Feedback from it has
   `source` `crash_prompt` and the crash's `event_id`. Build your own prompt with `Vaka.onCrashOrHang { report in ... }`
   (`report.kind`, `report.eventId`, `report.previousRun`) and `VakaFeedbackView(crash: report)`.
-- Offline: feedback that can't be sent (no network, 5xx) is saved under `Application Support/Vaka/feedback/` and sent
+- Offline: feedback that cannot be sent (no network, 5xx) is saved under `Application Support/Vaka/feedback/` and sent
   on the next launch, foreground or `flush()`; the server stores retries once. 429 (hourly limit) and other 4xx
   are not retried. At most 20 are kept.
 - The UI APIs are unavailable in app extensions; `captureFeedback` works everywhere.
@@ -118,7 +118,7 @@ let r = try await Vaka.captureFeedback(Vaka.Feedback(message: text, email: email
   writes an error to disk right away, so it survives the app being killed: `exceptions[0].type` `AppHang`, value
   `Application not responding for 2000 ms`, stack trace crash site first, `tags.mechanism` `hang`, `level` `error`,
   `handled` and `fatal` false. One report per hang. Skipped while the app is in background or a debugger is
-  attached. If the app is killed while still hung (e.g. by the iOS watchdog), that session is sent as `abnormal` on
+  attached. If the app is killed while still hung (for example, by the iOS watchdog), that session is sent as `abnormal` on
   the next launch.
 - Sessions: start on `didBecomeActive`, end after 30 s in background (`exited`, or `errored` if handled errors were
   captured). A session that was never ended (the app was killed in the foreground) is sent as `abnormal` on the next

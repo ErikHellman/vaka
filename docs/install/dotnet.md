@@ -31,7 +31,7 @@ Add to `appsettings.json` (or set `VAKA_KEY` and `VAKA_ENDPOINT` environment var
 
 The ingest key is write-only and safe to ship. With no key the SDK does nothing.
 
-## 3. Initialise at startup
+## 3. Initialize at startup
 
 ASP.NET Core or worker (`Program.cs`), right after the builder is created:
 
@@ -89,7 +89,7 @@ var flags = await VakaSdk.EvaluateFlagsAsync(distinctId: visitorId);
 if (flags.IsEnabled("new_checkout")) { /* ... */ }
 ```
 
-Errors logged with `logger.LogError(ex, "...")` are already reported; don't also call
+Errors logged with `logger.LogError(ex, "...")` are already reported; do not also call
 `CaptureException` for them (it would be deduplicated anyway).
 
 ## 6. Verify

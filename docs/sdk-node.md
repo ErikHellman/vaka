@@ -2,7 +2,7 @@
 
 Package `@hellsoft/vaka-node` (source: `sdks/node`). A thin layer on the standard OpenTelemetry Node SDK:
 traces and logs go to Vaka's [OTLP endpoint](opentelemetry.md), and the SDK adds what
-OpenTelemetry doesn't do well: crash capture, breadcrumbs, per-request user and tags, source
+OpenTelemetry does not do well: crash capture, breadcrumbs, per-request user and tags, source
 context, release tagging and feature flags. Errors go to the [ingest API](ingest.md) with the
 active trace id, so an agent can move from an issue to its trace and back. Node.js 22.15+.
 
@@ -32,7 +32,7 @@ Vaka.init({ key: 'vk_...', endpoint: 'https://vaka.example.com', release: '2.4.0
 | `otel` | `true` | Start the OpenTelemetry Node SDK. `false` when you run your own |
 | `tracesSampleRate` | `1` (`$VAKA_TRACES_SAMPLE_RATE` with the preload) | Share of new traces recorded; an incoming `traceparent` decision wins |
 | `logs` | `true` | Export OpenTelemetry log records |
-| `instrumentations` | HTTP only | e.g. `[getNodeAutoInstrumentations()]` |
+| `instrumentations` | HTTP only | for example, `[getNodeAutoInstrumentations()]` |
 | `resourceAttributes` | | Extra resource attributes |
 | `captureUnhandled` | `true` | Report uncaught exceptions and unhandled rejections |
 | `unhandledRejection` | Node's `--unhandled-rejections`, else `strict` | `strict` reports and exits 1, `warn` reports and keeps running, `none` only reports |
@@ -72,7 +72,7 @@ Vaka.init({ key: 'vk_...', endpoint: 'https://vaka.example.com', release: '2.4.0
 ### Scopes
 
 User, tags, contexts, breadcrumbs and flags live on a scope. Outside a request it is a global
-scope; the middleware (and `withScope`/`wrapHandler`) gives every request its own copy via
+scope; the middleware (and `withScope`/`wrapHandler`) gives every request its own copy through
 `AsyncLocalStorage`, so breadcrumbs from one request never show up on another request's error.
 
 ### Errors
@@ -85,7 +85,7 @@ string and a few safe headers; never cookies or `Authorization`), the `server_na
 `transaction` tags (`GET /users/:id`), `trace_id`, user and flags.
 
 When the SDK reports an error inside a span it sets `vaka.error_captured: true` on that span, so
-the server doesn't also turn the span's exception event into a second error.
+the server does not also turn the span's exception event into a second error.
 
 Uncaught exceptions are sent with `fatal: true`, then the SDK prints the stack, waits up to
 `shutdownTimeoutMs` for delivery and exits with code 1, the same outcome as without Vaka.

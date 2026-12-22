@@ -90,7 +90,7 @@ lost. See [custom metrics](metrics.md).
   code, fault address, the backtrace as raw addresses and the loaded ELF images with their GNU
   build ids (no minidump). It then hands the signal to the previous handler, so the system
   tombstone still happens. On the next launch the report becomes a fatal error (tag
-  `mechanism: signal`, type e.g. `SIGSEGV`, `debug_images` with `code_id`) and the session ends as
+  `mechanism: signal`, type such as `SIGSEGV`, `debug_images` with `code_id`) and the session ends as
   `crashed`. Upload unstripped `.so` files (`vaka upload debug-files`) for function names and lines.
   ART's own signal handling (null checks, stack overflow checks) runs first, so only real crashes
   reach the handler. The library adds about 40 KB per ABI.

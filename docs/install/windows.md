@@ -66,7 +66,7 @@ kept in CI secrets, never in the app) before running the CLI.
 
 ## 3b. Native crashes (C, C++, Electron, Qt)
 
-Crashes in native code that the language SDK can't catch are sent as minidumps. Point the app's
+Crashes in native code that the language SDK cannot catch are sent as minidumps. Point the app's
 crash reporter at `{{ENDPOINT}}/ingest/v1/minidump?key={{KEY}}`:
 
 - **Electron**: in the main process, before `app.ready`:

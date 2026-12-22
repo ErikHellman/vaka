@@ -33,7 +33,7 @@ Gradle you can instead add `includeBuild("path/to/vaka/sdks/jvm")` to `settings.
 The SDK brings the OpenTelemetry API and SDK (it exports traces and logs to Vaka). If the app
 already uses the OpenTelemetry **Java agent**, see step 4 before continuing.
 
-## 2. Initialise at the start of `main`
+## 2. Initialize at the start of `main`
 
 ```java
 import se.hellsoft.vaka.jvm.Vaka;
@@ -89,7 +89,7 @@ Vaka.setTag("region", "eu-north-1");
 Vaka.track("order_placed", Map.of("items", 3));
 ```
 
-In a server, give each request a scope so users and breadcrumbs don't mix between requests. Put
+In a server, give each request a scope so users and breadcrumbs do not mix between requests. Put
 this in a servlet filter, interceptor or middleware:
 
 ```java

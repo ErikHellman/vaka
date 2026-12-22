@@ -11,7 +11,7 @@ project, so these steps only matter if the setup ever has to be redone.
 
 1. **PyPI account.** Sign in at <https://pypi.org> (enable 2FA, PyPI requires it). Do the same on
    <https://test.pypi.org> if you want dry runs; it is a separate account.
-2. **Pending trusted publisher.** The project doesn't exist on PyPI yet, so register a *pending*
+2. **Pending trusted publisher.** The project does not exist on PyPI yet, so register a *pending*
    publisher, which creates the project on the first upload. Go to
    <https://pypi.org/manage/account/publishing/> and fill in:
 

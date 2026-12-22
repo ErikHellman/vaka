@@ -54,7 +54,7 @@ Native crashes are symbolicated on the server with the debug files of the same b
 - Swift / Objective-C: upload the dSYMs from the archive (the `ios` guide has an Xcode build phase
   that does it automatically):
   `vaka upload dsym --url "{{ENDPOINT}}" --project "{{PROJECT}}" --release "<version>" path/to/MyApp.xcarchive/dSYMs`
-- Rust / C / C++: keep debug info (or a `.dSYM` via `split-debuginfo = "packed"`) and run
+- Rust / C / C++: keep debug info (or a `.dSYM` through `split-debuginfo = "packed"`) and run
   `vaka upload debug-files path/to/binary-or.dSYM`.
 - Electron / Tauri webviews: upload source maps for the renderer bundle as described in the
   `javascript` guide.
@@ -63,7 +63,7 @@ Native crashes are symbolicated on the server with the debug files of the same b
 
 ## 3b. Native crashes (C, C++, Electron, Qt)
 
-Crashes in native code that the language SDK can't catch are sent as minidumps. Point the app's
+Crashes in native code that the language SDK cannot catch are sent as minidumps. Point the app's
 crash reporter at `{{ENDPOINT}}/ingest/v1/minidump?key={{KEY}}`:
 
 - **Electron**: in the main process, before `app.ready`:

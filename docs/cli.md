@@ -1,6 +1,6 @@
 # CLI
 
-`vaka` uploads debug files from build pipelines and gives a quick terminal view of issues.
+The `vaka` CLI uploads debug files from build pipelines and shows issues in a terminal.
 
 ## Install
 
@@ -8,18 +8,18 @@
 cargo install --git https://github.com/ErikHellman/vaka vaka
 ```
 
-Prebuilt binaries for Linux, macOS and Windows are attached to each GitHub release, and the
-Docker image contains `vaka` too (`docker compose exec vaka vaka --help`).
+Each GitHub release has binaries for Linux, macOS and Windows. The Docker image also contains
+`vaka` (`docker compose exec vaka vaka --help`).
 
 ## Configuration
 
-| Flag | Env var | Meaning |
+| Flag | Environment variable | Meaning |
 | --- | --- | --- |
-| `--url` | `VAKA_URL` | Server URL (default `http://localhost:8080`) |
-| `--token` | `VAKA_TOKEN` | API token (`vt_...`); uploads need write scope |
-| `-p, --project` | `VAKA_PROJECT` | Project slug or id |
-| `--key` | `VAKA_KEY` | Ingest key, only for `send-test-event` |
-| `--json` | | Print raw JSON responses |
+| `--url` | `VAKA_URL` | The server URL (default `http://localhost:8080`). |
+| `--token` | `VAKA_TOKEN` | The API token (`vt_...`). Uploads need write access. |
+| `-p, --project` | `VAKA_PROJECT` | The project slug or id. |
+| `--key` | `VAKA_KEY` | The ingest key. Only for `send-test-event`. |
+| `--json` | | Print the raw JSON responses. |
 
 ## Upload debug files
 
@@ -37,9 +37,10 @@ vaka upload dsym build/MyApp.xcarchive/dSYMs
 vaka upload debug-files target/release/myapp
 ```
 
-`--release` must equal the `release` the SDK reports. Source maps are matched by the URL path of
-the minified file, so `--url-prefix` must be the path the files are served from (for example
-`/assets` when `dist/app.js` is served at `https://example.com/assets/app.js`).
+- `--release` must be the same as the `release` that the SDK reports.
+- Vaka matches a source map by the URL path of the minified file. Thus `--url-prefix` must be the
+  path that serves the files. For example, use `/assets` when `https://example.com/assets/app.js`
+  serves `dist/app.js`.
 
 ## Record release commits
 
@@ -50,10 +51,14 @@ vaka releases set-commits --release 1.4.0 --range v1.3.0..v1.4.0 --repo-url http
 vaka releases commits --release 1.4.0
 ```
 
-Issues first seen in that release then list `suspect_commits`: commits that changed files in the
-stack trace. The checkout must have enough history for the range (`fetch-depth: 0` in GitHub Actions). Commit messages
-containing `Fixes WEB-12` (or `Closes`/`Resolves`) resolve those issues in the release. The
-release's head commit pins source links on stack frames to the exact code that crashed.
+After this, issues that first occur in that release list `suspect_commits`: the commits that
+changed files in the stack trace.
+
+- The checkout must have enough history for the range (`fetch-depth: 0` in GitHub Actions).
+- A commit message that contains `Fixes WEB-12` (or `Closes` or `Resolves`) resolves that issue
+  in the release.
+- The head commit of the release pins the source links on stack frames to the code that
+  crashed.
 
 ## Code mappings
 
@@ -71,7 +76,7 @@ vaka ownership set .vaka/OWNERS   # replace the project's rules with a file from
 vaka ownership show
 ```
 
-See [REST API: Ownership](api.md#ownership) for the rule format.
+For the rule format, see [REST API: Ownership](api.md#ownership).
 
 ## Query
 
@@ -85,18 +90,21 @@ vaka health -p web --release 1.4.0              # crash-free sessions and users
 
 ## Monitor a cron job
 
-Wrap a command so each run reports to a [heartbeat monitor](monitoring.md). The command's exit
-code decides `ok` or `error`, and `vaka` exits with it. A failed check-in only prints a warning.
+`vaka monitor run` runs a command and reports each run to a [heartbeat monitor](monitoring.md).
+The exit code of the command gives `ok` or `error`, and `vaka` exits with the same code. If the
+check-in fails, `vaka` only prints a warning.
 
 ```sh
 # crontab
 0 3 * * * VAKA_URL=https://vaka.example.com VAKA_KEY=vk_... vaka monitor run nightly-backup --cron "0 3 * * *" --timezone Europe/Stockholm -- /usr/local/bin/backup.sh
 ```
 
-`--every 1h` or `--cron` (with `--timezone`, `--grace` and `--max-runtime` in seconds) creates the
-monitor on its first check-in. `--release` and `--environment` (or `VAKA_RELEASE`,
-`VAKA_ENVIRONMENT`) are stored with each check. Send one check-in with
-`vaka monitor check-in hourly-sync [--status error --message "..."]`.
+- `--every 1h` or `--cron` creates the monitor on its first check-in. With `--cron`, you can also
+  set `--timezone`, `--grace` and `--max-runtime` (in seconds).
+- Vaka stores `--release` and `--environment` (or `VAKA_RELEASE` and `VAKA_ENVIRONMENT`) with each
+  check.
+- To send one check-in, use
+  `vaka monitor check-in hourly-sync [--status error --message "..."]`.
 
 ## Verify an installation
 
@@ -104,4 +112,4 @@ monitor on its first check-in. `--release` and `--environment` (or `VAKA_RELEASE
 VAKA_URL=https://vaka.example.com VAKA_KEY=vk_... vaka send-test-event
 ```
 
-Sends a test error with the ingest key and prints the server's response.
+This command sends a test error with the ingest key and prints the response of the server.
