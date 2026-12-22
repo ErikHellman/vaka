@@ -38,7 +38,7 @@ import (
 )
 
 // Version is the SDK version, sent as `sdk.version`.
-const Version = "0.9.1"
+const Version = "0.9.2"
 
 const sdkName = "vaka-go"
 
