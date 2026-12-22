@@ -19,8 +19,8 @@ pub struct Config {
     pub geoip_update: bool,
     /// Download URL for the update check; `{month}` becomes `YYYY-MM` (`VAKA_GEOIP_UPDATE_URL`).
     pub geoip_update_url: String,
-    pub resend_api_key: Option<String>,
-    pub resend_api_url: String,
+    /// Outgoing email provider (Scaleway TEM or Resend), None when email is off.
+    pub email: Option<crate::email::Provider>,
     /// SMS alert channel provider and credentials (`VAKA_SMS_*`).
     pub sms: crate::sms::SmsConfig,
     /// Optional: write digest narratives with any OpenAI-compatible chat completions API.
@@ -153,8 +153,7 @@ impl Config {
             geoip_enabled: flag_default_on("VAKA_GEOIP"),
             geoip_update: flag_default_on("VAKA_GEOIP_UPDATE"),
             geoip_update_url: var("VAKA_GEOIP_UPDATE_URL").unwrap_or_else(|| crate::geoip::DEFAULT_UPDATE_URL.into()),
-            resend_api_key: var("VAKA_RESEND_API_KEY"),
-            resend_api_url: var("VAKA_RESEND_API_URL").unwrap_or_else(|| "https://api.resend.com".into()).trim_end_matches('/').to_string(),
+            email: crate::email::from_env(),
             sms: crate::sms::SmsConfig::from_env(),
             llm_base_url: var("VAKA_LLM_BASE_URL").map(|u| u.trim_end_matches('/').to_string()),
             llm_model: var("VAKA_LLM_MODEL"),
@@ -194,7 +193,7 @@ impl Config {
 
     /// Whether the admin UI can send one-time login codes by email.
     pub fn email_login(&self) -> bool {
-        self.resend_api_key.is_some()
+        self.email.is_some()
     }
 
     /// Password login stays on when email is not configured, so nobody gets locked out.

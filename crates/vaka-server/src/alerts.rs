@@ -1,4 +1,4 @@
-//! Alerts: webhooks, Slack, email (Resend) and SMS (46elks, Twilio, Sinch) on new issues, regressions and spikes, plus
+//! Alerts: webhooks, Slack, email (Scaleway TEM or Resend) and SMS (46elks, Twilio, Sinch) on new issues, regressions and spikes, plus
 //! daily digests.
 
 use crate::db::RowExt;
@@ -408,15 +408,12 @@ pub fn slack_feedback_message(payload: &Value) -> Value {
 }
 
 async fn send_feedback_email(state: &AppState, to: &str, payload: &Value) -> anyhow::Result<String> {
-    let Some(key) = &state.config.resend_api_key else {
-        anyhow::bail!("email alerts need VAKA_RESEND_API_KEY");
-    };
     let fb = &payload["feedback"];
     let project = payload["project"]["name"].as_str().unwrap_or("");
     let msg = fb["message"].as_str().unwrap_or("");
     let subject = format!("[{project}] New feedback {}: {}", fb["short_id"].as_str().unwrap_or(""), crate::util::truncate(msg.lines().next().unwrap_or(""), 80));
     let text = format!("New feedback in {project}\n\n{msg}\n\n{}\n\n{}\n", feedback_facts(fb).join(" · "), payload["url"].as_str().unwrap_or(""));
-    resend(state, key, to, &subject, &text).await
+    send_text_email(state, to, &subject, &text).await
 }
 
 /// Notify `release_created` rules about a release seen for the first time.
@@ -532,7 +529,7 @@ pub async fn deliver_new(state: &AppState, rule: &Rule, secret: &str, trigger: &
 
 fn retryable(channel: &str, e: &anyhow::Error) -> bool {
     let msg = e.to_string();
-    !(channel == "email" && msg.contains("VAKA_RESEND_API_KEY")) && !msg.contains("needs a GitHub token") && !msg.contains(crate::sms::NO_RETRY)
+    !(channel == "email" && msg.contains(crate::email::NOT_CONFIGURED)) && !msg.contains("needs a GitHub token") && !msg.contains(crate::sms::NO_RETRY)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -673,9 +670,8 @@ async fn send(state: &AppState, rule: &Rule, secret: &str, trigger: &str, issue_
         ("github_issue", t) if is_monitor_trigger(t) => Err(anyhow::anyhow!("the github_issue channel does not support monitor alerts; use github_dispatch or a webhook")),
         ("slack", t) if is_monitor_trigger(t) => send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&monitor_text(t, payload)), payload["url"].as_str().unwrap_or("")), "unfurl_links": false})).await,
         ("email", t) if is_monitor_trigger(t) => {
-            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
             let text = format!("{}\n\n{}\n", monitor_text(t, payload), payload["url"].as_str().unwrap_or(""));
-            resend(state, key, &rule.target, &format!("[Vaka] {}", monitor_text(t, payload)), &text).await
+            send_text_email(state, &rule.target, &format!("[Vaka] {}", monitor_text(t, payload)), &text).await
         }
         ("github_issue", "metric_threshold") => Err(anyhow::anyhow!("the github_issue channel does not support metric alerts; use github_dispatch or a webhook")),
         ("slack", "metric_threshold") => {
@@ -683,27 +679,24 @@ async fn send(state: &AppState, rule: &Rule, secret: &str, trigger: &str, issue_
             send_slack(state, &rule.target, &json!({"text": text, "unfurl_links": false})).await
         }
         ("email", "metric_threshold") => {
-            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
             let line = crate::metric_alerts::text(payload);
             let text = format!("{line}\n\n{}\n", payload["url"].as_str().unwrap_or(""));
-            resend(state, key, &rule.target, &format!("[Vaka] {line}"), &text).await
+            send_text_email(state, &rule.target, &format!("[Vaka] {line}"), &text).await
         }
         ("github_issue", t) if crate::agents::is_alert_trigger(t) => Err(anyhow::anyhow!("the github_issue channel does not support {t}; use github_dispatch or a webhook")),
         ("slack", t) if crate::agents::is_alert_trigger(t) => {
             send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&crate::agents::alert_text(t, payload)), payload["api_url"].as_str().unwrap_or("")), "unfurl_links": false})).await
         }
         ("email", t) if crate::agents::is_alert_trigger(t) => {
-            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
             let line = crate::agents::alert_text(t, payload);
             let text = format!("{line}\n\n{}\n\n{}\n", payload["api_url"].as_str().unwrap_or(""), serde_json::to_string_pretty(&payload["details"]).unwrap_or_default());
-            resend(state, key, &rule.target, &format!("[Vaka] {line}"), &text).await
+            send_text_email(state, &rule.target, &format!("[Vaka] {line}"), &text).await
         }
         ("github_issue", "new_feedback") => Err(anyhow::anyhow!("the github_issue channel does not support new_feedback; use github_dispatch or a webhook")),
         ("slack", "ingest_spike") => send_slack(state, &rule.target, &json!({"text": format!("{} {}", slack_escape(&ingest_spike_text(payload)), payload["url"].as_str().unwrap_or("")), "unfurl_links": false})).await,
         ("email", "ingest_spike") => {
-            let Some(key) = &state.config.resend_api_key else { anyhow::bail!("email alerts need VAKA_RESEND_API_KEY") };
             let text = format!("{}\n\n{}\n", ingest_spike_text(payload), payload["url"].as_str().unwrap_or(""));
-            resend(state, key, &rule.target, &format!("[Vaka] {}", ingest_spike_text(payload)), &text).await
+            send_text_email(state, &rule.target, &format!("[Vaka] {}", ingest_spike_text(payload)), &text).await
         }
         ("github_issue", "ingest_spike") => Err(anyhow::anyhow!("the github_issue channel does not support ingest_spike; use github_dispatch or a webhook")),
         ("slack", "perf_regression") => send_slack(state, &rule.target, &json!({"text": perf_text(payload), "unfurl_links": false})).await,
@@ -1039,9 +1032,6 @@ async fn send_webhook(state: &AppState, url: &str, secret: &str, trigger: &str, 
 }
 
 async fn send_email(state: &AppState, to: &str, trigger: &str, payload: &serde_json::Value) -> anyhow::Result<String> {
-    let Some(key) = &state.config.resend_api_key else {
-        anyhow::bail!("email alerts need VAKA_RESEND_API_KEY");
-    };
     let issue = &payload["issue"];
     let what = match trigger {
         "new_issue" => "New issue",
@@ -1068,32 +1058,13 @@ async fn send_email(state: &AppState, to: &str, trigger: &str, payload: &serde_j
         Some(o) => format!("{text}Owners: {o}\n"),
         None => text,
     };
-    resend(state, key, to, &subject, &text).await
+    send_text_email(state, to, &subject, &text).await
 }
 
-/// Send a plain-text email through Resend.
-async fn resend(state: &AppState, key: &str, to: &str, subject: &str, text: &str) -> anyhow::Result<String> {
+/// Send a plain-text email (with a monospace HTML copy) through the configured provider.
+async fn send_text_email(state: &AppState, to: &str, subject: &str, text: &str) -> anyhow::Result<String> {
     let html = format!("<pre style=\"font-family:ui-monospace,monospace;white-space:pre-wrap\">{}</pre>", html_escape(text));
-    let resp = state
-        .http
-        .post(format!("{}/emails", state.config.resend_api_url))
-        .bearer_auth(key)
-        .json(&json!({
-            "from": state.config.email_from,
-            "to": to.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
-            "subject": subject,
-            "text": text,
-            "html": html,
-        }))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await?;
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        anyhow::bail!("Resend returned {status}: {body}");
-    }
-    Ok(format!("Resend {status}"))
+    crate::email::send(state, to, subject, text, Some(&html)).await
 }
 
 pub fn html_escape(s: &str) -> String {
@@ -1547,31 +1518,10 @@ fn slack_digest_message(payload: &serde_json::Value, _public_url: &str) -> serde
 }
 
 async fn send_digest_email(state: &AppState, to: &str, payload: &serde_json::Value) -> anyhow::Result<String> {
-    let Some(key) = &state.config.resend_api_key else {
-        anyhow::bail!("email digests need VAKA_RESEND_API_KEY");
-    };
     let title = payload["title"].as_str().unwrap_or("Vaka daily digest").to_string();
     let text = format!("{title}\n\n{}", digest_lines(payload, false).join("\n"));
     let html = format!("<pre style=\"font-family:ui-monospace,monospace\">{}</pre>", html_escape(&text));
-    let resp = state
-        .http
-        .post(format!("{}/emails", state.config.resend_api_url))
-        .bearer_auth(key)
-        .json(&json!({
-            "from": state.config.email_from,
-            "to": to.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
-            "subject": title,
-            "text": text,
-            "html": html,
-        }))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        anyhow::bail!("Resend returned {status}: {}", resp.text().await.unwrap_or_default());
-    }
-    Ok(format!("Resend {status}"))
+    crate::email::send(state, to, &title, &text, Some(&html)).await
 }
 
 /// Every 5 minutes, look for issues whose last-hour volume is a spike.

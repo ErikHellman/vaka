@@ -82,7 +82,10 @@ All settings are environment variables.
 | `VAKA_CLICKHOUSE_URL` | `http://localhost:8123` | ClickHouse HTTP interface |
 | `VAKA_CLICKHOUSE_USER` / `_PASSWORD` / `_DATABASE` | `default` / empty / `vaka` | ClickHouse credentials |
 | `VAKA_DEFAULT_RETENTION_DAYS` | `90` | Retention for new projects |
-| `VAKA_RESEND_API_KEY` | | Enables email alerts, invite emails and email-code login via Resend |
+| `VAKA_TEM_SECRET_KEY` / `VAKA_TEM_PROJECT_ID` | | Enables email alerts, invite emails and email-code login via [Scaleway Transactional Email](#email) |
+| `VAKA_TEM_REGION` | `fr-par` | TEM region |
+| `VAKA_RESEND_API_KEY` | | Enables email via Resend instead |
+| `VAKA_EMAIL_PROVIDER` | TEM if its key is set, else Resend | `tem` or `resend`, when both are configured |
 | `VAKA_LLM_BASE_URL` | | Optional: OpenAI-compatible API (e.g. `https://api.openai.com/v1`) that writes the opening paragraph of digests ([anomalies.md](anomalies.md#the-narrative)) and tags feedback with sentiment and topics ([feedback.md](feedback.md)) |
 | `VAKA_LLM_MODEL` | | Model for digest narratives and feedback tagging (needed with `VAKA_LLM_BASE_URL`) |
 | `VAKA_LLM_API_KEY` | | Bearer key for that API (optional for local servers) |
@@ -105,7 +108,7 @@ All settings are environment variables.
 | `VAKA_SMS_FROM` | `Vaka` | SMS sender (a number, or up to 11 letters where the provider allows it) |
 | `VAKA_SMS_MAX_PER_DAY` | `100` | SMS deliveries allowed per 24 hours across the server (0 = unlimited) |
 | `VAKA_EMAIL_FROM` | `Vaka <vaka@localhost>` | Sender for emails |
-| `VAKA_PASSWORD_LOGIN` | `true` | Set to `false` to allow only email-code login (needs `VAKA_RESEND_API_KEY`) |
+| `VAKA_PASSWORD_LOGIN` | `true` | Set to `false` to allow only email-code login (needs an email provider) |
 | `VAKA_GEOIP` | `true` | Look up each event's country from the client IP. `false` turns it off (CDN country headers are still used) |
 | `VAKA_GEOIP_DB` | bundled DB-IP database | Your own MaxMind or DB-IP country `.mmdb` file instead of the bundled one. It is never replaced by the update check |
 | `VAKA_GEOIP_UPDATE` | `true` | Check weekly for a newer DB-IP country database and keep it in `$VAKA_DATA_DIR/geoip/`. `false` uses only the bundled file |
@@ -121,9 +124,24 @@ All settings are environment variables.
 | `VAKA_S3_PREFIX` | `vaka/` | Key prefix inside the bucket |
 | `VAKA_S3_PATH_STYLE` | `true` with a custom endpoint, else `false` | Path-style (`endpoint/bucket/key`) or virtual-hosted URLs |
 
+### Email
+
+Vaka sends alert and digest emails, invites and login codes through one of two HTTP APIs
+(outbound SMTP is not needed):
+
+- **Scaleway Transactional Email (TEM).** Add and verify the sender domain in TEM (SPF, DKIM,
+  MX and DMARC records), then create an IAM application with the
+  `TransactionalEmailEmailApiCreate` permission set on that project and an API key for it. Set
+  `VAKA_TEM_SECRET_KEY` to the key's secret, `VAKA_TEM_PROJECT_ID` to the project, and
+  `VAKA_EMAIL_FROM` to an address on the checked domain, such as `Vaka <noreply@vaka.example.com>`.
+- **Resend.** Set `VAKA_RESEND_API_KEY` and a `VAKA_EMAIL_FROM` on a domain verified in Resend.
+
+When both are configured TEM is used; set `VAKA_EMAIL_PROVIDER=resend` to pick Resend. The
+alert rules page shows which provider is in use.
+
 ### Admin login
 
-The admin UI always supports email and password. When `VAKA_RESEND_API_KEY` is set it also
+The admin UI always supports email and password. When an email provider is set up it also
 offers **Email me a sign-in code**: a 6-digit one-time code, valid for 10 minutes, with 5 tries,
 and at most one new code per minute. Set `VAKA_PASSWORD_LOGIN=false` to turn password login
 off and use codes only. Without email configured that setting is ignored, so you can't lock
