@@ -462,7 +462,7 @@ Files uploaded with error events, and native crash minidumps (sent to `POST /ing
 | `GET /tokens`, `POST /tokens` | Create: `{"name", "project"?, "scope": "read"\|"write", "expires_in_days"?}`. The token is returned once |
 | `DELETE /tokens/{id}` | Revoke |
 | `GET /users` | Users |
-| `POST /users/invite` | `{"email", "role": "viewer"\|"member"\|"admin"\|"owner"}`; returns an invite link (also emailed if Resend is set up) |
+| `POST /users/invite` | `{"email", "role": "viewer"\|"member"\|"admin"\|"owner"}`; returns an invite link (also emailed if email is set up) |
 | `PATCH /users/{id}` / `DELETE /users/{id}` | `{"role"?, "disabled"?}` |
 | `GET /admin/read-only`, `PUT /admin/read-only` | Read-only maintenance mode for a metadata database move: `{"enabled": true\|false, "drain_seconds"?}`. Admins and write tokens for all projects. While on, metadata writes return 503 ([self-hosting](self-hosting.md#moving-from-sqlite-to-postgres)) |
 

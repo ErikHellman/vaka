@@ -376,7 +376,7 @@ pub async fn create_user(state: &AppState, email: &str, name: &str, password: &s
 /// With email configured, VAKA_ADMIN_EMAIL alone is enough: the owner logs in with an email code.
 pub async fn bootstrap_admin(state: &AppState) -> anyhow::Result<()> {
     if !state.config.password_login && !state.config.email_login() {
-        tracing::warn!("VAKA_PASSWORD_LOGIN=false is ignored because email is not configured (set VAKA_RESEND_API_KEY)");
+        tracing::warn!("VAKA_PASSWORD_LOGIN=false is ignored because email is not configured (set VAKA_TEM_SECRET_KEY and VAKA_TEM_PROJECT_ID, or VAKA_RESEND_API_KEY)");
     }
     let count = sqlx::query("SELECT COUNT(*) AS n FROM users").fetch_one(&state.db).await?.i("n");
     if count > 0 {
@@ -396,7 +396,7 @@ pub async fn bootstrap_admin(state: &AppState) -> anyhow::Result<()> {
             tracing::info!(%email, "created initial owner account (email code login)");
         }
         _ => tracing::warn!(
-            "no users exist: set VAKA_ADMIN_EMAIL and VAKA_ADMIN_PASSWORD (or VAKA_ADMIN_EMAIL plus VAKA_RESEND_API_KEY) to create the first owner"
+            "no users exist: set VAKA_ADMIN_EMAIL and VAKA_ADMIN_PASSWORD (or VAKA_ADMIN_EMAIL plus a configured email provider) to create the first owner"
         ),
     }
     Ok(())

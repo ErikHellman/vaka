@@ -1534,7 +1534,7 @@ async fn alerts_page(
     let name_of = |id: &Option<String>| id.as_ref().and_then(|i| projects.iter().find(|p| &p.id == i).map(|p| p.name.clone())).unwrap_or_else(|| "All projects".into());
     page("Alerts", Some(&user), flash_of(&q).as_deref(), html! {
         h1 { "Alert rules" }
-        p.muted { "Webhooks receive JSON (signed with HMAC-SHA256 in " code { "X-Vaka-Signature" } " when a secret is set). Email is sent through Resend." @if s.config.resend_api_key.is_none() { " Email is not configured: set VAKA_RESEND_API_KEY." }
+        p.muted { "Webhooks receive JSON (signed with HMAC-SHA256 in " code { "X-Vaka-Signature" } " when a secret is set). " @match &s.config.email { Some(p) => { "Email is sent through " (p.name()) "." }, None => { "Email is not configured: set VAKA_TEM_SECRET_KEY and VAKA_TEM_PROJECT_ID (Scaleway TEM) or VAKA_RESEND_API_KEY." } }
             " SMS goes to E.164 numbers (+46701234567) through " (s.config.sms.provider) "." @if let Some(why) = s.config.sms.missing() { " SMS is not configured: " (why.trim_start_matches("SMS alerts need ")) "." } }
         div.card { table {
             tr { th { "Name" } th { "Project" } th { "Trigger" } th { "Channel" } th { "Target" } th {} }
@@ -1829,32 +1829,18 @@ async fn change_password(
     )
 }
 
-/// Email an invite link through Resend when configured. Returns whether it was sent.
+/// Email an invite link when email is configured. Returns whether it was sent.
 pub async fn send_invite_email(s: &AppState, to: &str, link: &str) -> bool {
     send_email(s, to, "You're invited to Vaka", &format!("You have been invited to Vaka.\n\nAccept the invite (valid for 7 days):\n{link}\n")).await
 }
 
-/// Send a plain-text email through Resend when configured. Returns whether it was sent.
+/// Send a plain-text email when email is configured. Returns whether it was sent.
 pub async fn send_email(s: &AppState, to: &str, subject: &str, text: &str) -> bool {
-    let Some(key) = &s.config.resend_api_key else { return false };
-    let res = s
-        .http
-        .post(format!("{}/emails", s.config.resend_api_url))
-        .bearer_auth(key)
-        .json(&serde_json::json!({
-            "from": s.config.email_from,
-            "to": [to],
-            "subject": subject,
-            "text": text,
-        }))
-        .send()
-        .await;
-    match res {
-        Ok(r) if r.status().is_success() => true,
-        Ok(r) => {
-            tracing::warn!(status = %r.status(), "email delivery failed");
-            false
-        }
+    if s.config.email.is_none() {
+        return false;
+    }
+    match crate::email::send(s, to, subject, text, None).await {
+        Ok(_) => true,
         Err(e) => {
             tracing::warn!("email delivery failed: {e}");
             false

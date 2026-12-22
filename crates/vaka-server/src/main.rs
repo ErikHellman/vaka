@@ -16,6 +16,7 @@ mod config;
 mod cron;
 mod db;
 mod docs;
+mod email;
 mod attachments;
 mod exports;
 mod minidumps;

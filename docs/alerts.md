@@ -113,7 +113,7 @@ Testing a digest rule sends today's digest right away. For weekly digests or a l
 `schedule` (see [anomalies.md](anomalies.md#scheduled-digests)).
 
 For email, set `"channel": "email"` and `"target"` to one or more comma-separated addresses.
-Email needs `VAKA_RESEND_API_KEY` and `VAKA_EMAIL_FROM` on the server.
+Email needs an email provider (Scaleway TEM or Resend, see [self-hosting](self-hosting.md#email)) and `VAKA_EMAIL_FROM` on the server.
 
 ### SMS
 
