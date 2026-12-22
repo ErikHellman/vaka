@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: geoip-${{ github.ref }}
@@ -19,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # main is protected by a ruleset; deploy keys are on its bypass list so the
+          # monthly commit can be pushed straight to main (GITHUB_TOKEN cannot bypass it).
+          ssh-key: ${{ secrets.MAIN_PUSH_KEY }}
       - name: Download the latest release
         run: |
           set -euo pipefail
