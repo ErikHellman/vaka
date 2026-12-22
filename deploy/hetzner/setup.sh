@@ -5,7 +5,7 @@
 #
 # Run as root on the new server:
 #   curl -fsSLO https://raw.githubusercontent.com/ErikHellman/vaka/main/deploy/hetzner/setup.sh
-#   VAKA_USER=erik VAKA_DOMAIN=vaka.example.com VAKA_ADMIN_EMAIL=you@example.com bash setup.sh
+#   VAKA_USER=deploy VAKA_DOMAIN=vaka.example.com VAKA_ADMIN_EMAIL=you@example.com bash setup.sh
 #
 # Before closing the root session, check that `ssh $VAKA_USER@<server>` works from a new terminal.
 # Safe to re-run: existing users, swap and .env are left alone.

@@ -30,7 +30,7 @@ published; `npm pack --dry-run` shows the exact list.
 After the release tag exists:
 
 1. Actions → **Publish npm packages** → Run workflow.
-2. `ref`: the tag, e.g. `v0.3.0`. `packages`: `all`, or one of `@hellsoft/vaka-browser`,
+2. `ref`: the tag, for example, `v0.3.0`. `packages`: `all`, or one of `@hellsoft/vaka-browser`,
    `@hellsoft/vaka-bundler-plugin`, `@hellsoft/vaka-node`. `dry_run`: try `true` first.
 3. The job runs each package's tests, checks that `package.json` has the tag's version, and runs
    `npm publish --access public --provenance`. Versions already on npm are skipped, so re-running
@@ -55,7 +55,7 @@ node -e "require('@hellsoft/vaka-node'); import('@hellsoft/vaka-browser').then((
 
 ## Pre-releases and mistakes
 
-- Pre-release: version `0.3.0-rc.1` and `npm publish --tag next` (so `latest` doesn't move).
+- Pre-release: version `0.3.0-rc.1` and `npm publish --tag next` (so `latest` does not move).
 - A bad release: `npm deprecate @hellsoft/vaka-node@0.3.0 "use 0.3.1"` and publish a fix.
   `npm unpublish` only works within 72 hours and blocks the version number forever; prefer
   deprecating.

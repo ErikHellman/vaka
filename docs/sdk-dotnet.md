@@ -42,7 +42,7 @@ provider, adds the request middleware at the start of the pipeline, sends OpenTe
 | `Logging.MinimumBreadcrumbLevel` | `Information` | Log entries from this level become breadcrumbs |
 | `Logging.MinimumEventLevel` | `Error` | Log entries from this level become Vaka errors (`None` turns it off) |
 | `OpenTelemetry` | `true` | Configure OpenTelemetry tracing and logs for Vaka |
-| `ConfigureTracing` | none | Extra tracing setup, e.g. `t => t.AddSource("MyApp")` |
+| `ConfigureTracing` | none | Extra tracing setup, for example, `t => t.AddSource("MyApp")` |
 | `AutoMiddleware` | `true` | Add the request middleware automatically (else call `app.UseVaka()` first in the pipeline) |
 | `CaptureUser` | `false` | Send the authenticated user's id with errors (opt-in) |
 | `CaptureQueryString` | `false` | Include the query string in the request URL |
@@ -81,7 +81,7 @@ can use `builder.AddVaka()` from `Vaka.AspNetCore` instead.
 | `CaptureUnhandledExceptions` | `true` | `AppDomain.UnhandledException` → fatal error, session `crashed` |
 | `CaptureUnobservedTaskExceptions` | `true` | `TaskScheduler.UnobservedTaskException` → error |
 | `AutoSessions` | `true` | One session per process, for crash-free rates |
-| `InAppInclude` | empty | Namespace prefixes that are your code, e.g. `"MyCompany."` |
+| `InAppInclude` | empty | Namespace prefixes that are your code, for example, `"MyCompany."` |
 | `InAppExclude` | `System.`, `Microsoft.`, common libraries | Never your code |
 | `MaxBreadcrumbs` | 100 | |
 | `FlushInterval` | 5 s | Batch interval (errors are sent at once) |
@@ -194,7 +194,7 @@ Sdk.CreateTracerProviderBuilder()
 
 The OTLP endpoint is `{Endpoint}/ingest/otlp/v1/traces` (and `/v1/logs`) with the `x-vaka-key`
 header. Errors the SDK reports inside an activity carry its `trace_id`, and the activity gets the
-attribute `vaka.error_captured = true` so the server doesn't create a second error from the
+attribute `vaka.error_captured = true` so the server does not create a second error from the
 span's exception event; error log records the `ILogger` provider reported are marked the same way.
 
 ## Stack traces

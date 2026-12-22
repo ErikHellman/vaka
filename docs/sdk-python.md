@@ -64,7 +64,7 @@ vaka.shutdown()                           # also runs at interpreter exit
 Exception chains (`raise ... from ...` and implicit context) are sent outermost first, each with
 frames crash site first, source context lines and `in_app` marks. Uncaught exceptions are sent
 synchronously before the interpreter exits and end the session as `crashed`. The same exception
-object is only reported once, so a framework that both raises and logs an error doesn't create two
+object is only reported once, so a framework that both raises and logs an error does not create two
 events.
 
 ### Scopes
@@ -195,7 +195,7 @@ FastAPIInstrumentor.instrument_app(app)
 
 - Spans get `session.id` and `enduser.id` from the Vaka scope.
 - Errors captured while a span is active carry its `trace_id`, and the span is marked
-  `vaka.error_captured`, so Vaka doesn't create a second error from the span's exception event.
+  `vaka.error_captured`, so Vaka does not create a second error from the span's exception event.
   Log records the SDK already reported as errors are marked the same way.
 - Log records at `log_level` (INFO) and above are exported. Adding the OpenTelemetry handler to
   the root logger means Python's last-resort stderr output stops if the app had no handlers of its

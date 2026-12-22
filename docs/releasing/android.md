@@ -101,7 +101,7 @@ curl -sI https://repo1.maven.org/maven2/se/hellsoft/vaka/vaka-android/0.3.0/vaka
 curl -sI https://repo1.maven.org/maven2/se/hellsoft/vaka/se.hellsoft.vaka.gradle.plugin/0.3.0/se.hellsoft.vaka.gradle.plugin-0.3.0.pom | head -1
 ```
 
-Maven Central releases are permanent: a version can't be replaced or deleted. Fix a bad
+Maven Central releases are permanent: a version cannot be replaced or deleted. Fix a bad
 release with a new patch version.
 
 ## Optional: Gradle Plugin Portal

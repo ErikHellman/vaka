@@ -13,7 +13,7 @@ go get github.com/ErikHellman/vaka/sdks/go@latest
 Requires Go 1.24 or newer. The package name is `vaka`; import it as
 `vaka "github.com/ErikHellman/vaka/sdks/go"`.
 
-## 2. Initialise at the top of `main`
+## 2. Initialize at the top of `main`
 
 ```go
 import vaka "github.com/ErikHellman/vaka/sdks/go"

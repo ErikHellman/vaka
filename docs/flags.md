@@ -1,12 +1,18 @@
 # Feature flags and experiments
 
-Flags live in Vaka next to the crashes and analytics they affect, so an agent can see that a
-variant crashes more or converts better, and roll it back with one call.
+Flags are in Vaka with the crashes and analytics that they affect. Thus an agent can see that a
+variant crashes more or converts better, and can roll it back with one call.
 
 ## Flags
 
-A flag has a `key`, an `enabled` switch, a `rollout` percentage (default 100), optional
-`variants` with weights, targeting `rules` and per-environment switches:
+A flag has these fields:
+
+- `key`: the name.
+- `enabled`: the main switch.
+- `rollout`: a percentage (default 100).
+- `variants`: optional, with weights.
+- `rules`: targeting rules.
+- `environments`: switches for each environment.
 
 ```sh
 curl -X POST {{ENDPOINT}}/api/v1/projects/web/flags -H "Authorization: Bearer $VAKA_TOKEN" \
@@ -18,45 +24,53 @@ curl -X POST {{ENDPOINT}}/api/v1/projects/web/flags -H "Authorization: Bearer $V
   }'
 ```
 
-Evaluation, in order:
+Vaka evaluates a flag in this order:
 
-1. The environment switch (environments not listed follow `enabled`). Off: the flag is `false`.
-2. The first rule whose `user_ids` (if any) contains the person and whose `properties` (if any) all
-   match (`"!value"` means not equal). A rule with `variant` returns it; a rule with `rollout`
-   replaces the flag's rollout.
-3. Rollout: the person is in if `bucket < rollout / 100`, where `bucket` is the first 53 bits of
-   `sha256(key + ":" + distinct_id)` as a number in [0, 1). The same person always gets the same
-   answer, and raising the rollout only adds people.
-4. Variants split the rolled-out people by weight. Without variants the flag is `true`.
+1. The environment switch. Environments that are not in the list follow `enabled`. If the switch
+   is off, the flag is `false`.
+2. The first rule that matches. A rule matches when its `user_ids` (if set) contain the person
+   and all its `properties` (if set) match. `"!value"` means "not equal".
+   - A rule with `variant` returns that variant.
+   - A rule with `rollout` replaces the rollout of the flag.
+3. The rollout. The person is in the rollout if `bucket < rollout / 100`. `bucket` is the first 53
+   bits of `sha256(key + ":" + distinct_id)` as a number in [0, 1). The same person always gets the
+   same answer. When you increase the rollout, Vaka only adds people.
+4. The variants divide the people in the rollout by weight. Without variants, the flag is `true`.
 
-## Evaluating in apps
+## Evaluate flags in apps
 
-`POST /ingest/v1/flags` with the ingest key:
+Send `POST /ingest/v1/flags` with the ingest key:
 
 ```json
 {"distinct_id": "device-or-user-id", "user_id": "optional", "environment": "production", "properties": {"plan": "pro"}}
 ```
 
-returns `{"flags": {"new_checkout": "one_page", "dark_mode": true, "beta": false}, "details": {...}}`.
+The response is
+`{"flags": {"new_checkout": "one_page", "dark_mode": true, "beta": false}, "details": {...}}`.
 
 The JavaScript SDK does this with `flags: true` (see [sdk-javascript](sdk-javascript.md)):
 `getFlag(key)`, `isEnabled(key)`, `onFlags(cb)`, `loadFlags(properties)`. Other SDKs can call the
 endpoint and attach the values.
 
-**Exposure**: send the values you used as `flags` (`{"new_checkout": "one_page", "beta": "false"}`)
-on every error, session and event item. All health and conversion numbers are split by these
-values, so include `false` for flags that are off.
+**Exposure**: send the values that you used as `flags` (`{"new_checkout": "one_page", "beta": "false"}`)
+on each error, session and event item. Vaka divides all health and conversion numbers by these
+values. Thus include `false` for flags that are off.
 
 ## Health by variant
 
-`GET /projects/{p}/flags/{key}/health` (MCP `flag_health`): per variant, sessions, crash-free and
-healthy sessions, errors per session, plus issues whose events come mostly from one variant
-(`lift` = share of the issue's events / share of sessions). To roll back, `update_flag` with
-`rollout: 0`, `enabled: false`, or a rule `{"variant": "control"}`.
+`GET /projects/{p}/flags/{key}/health` (MCP `flag_health`) returns for each variant:
+
+- sessions, crash-free sessions and healthy sessions,
+- errors for each session,
+- issues with events that come mostly from one variant. `lift` = the share of the events of the
+  issue / the share of sessions.
+
+To roll back, call `update_flag` with `rollout: 0`, with `enabled: false`, or with a rule
+`{"variant": "control"}`.
 
 ## Experiments
 
-An experiment is a flag plus a goal event (step syntax):
+An experiment is a flag and a goal event (step syntax):
 
 ```sh
 curl -X POST {{ENDPOINT}}/api/v1/projects/web/experiments -H "Authorization: Bearer $VAKA_TOKEN" \
@@ -64,11 +78,18 @@ curl -X POST {{ENDPOINT}}/api/v1/projects/web/experiments -H "Authorization: Bea
 curl -H "Authorization: Bearer $VAKA_TOKEN" "{{ENDPOINT}}/api/v1/projects/web/experiments/one%20page%20checkout/results"
 ```
 
-Results per variant: `exposed` (people with any event carrying the flag), `converted` (of those,
-people who did the goal while the flag was set), `conversion_rate`, `uplift` against the control,
-a 95% interval for the difference, the p-value of a two-sided two-proportion z-test, and a
-`verdict`. A result counts as significant with p < 0.05, at least 30 exposed people per variant
-and 10 conversions. Without a saved experiment use `GET /projects/{p}/flags/{key}/results?goal=signup`.
+The results for each variant are:
+
+- `exposed`: people with an event that has the flag.
+- `converted`: the exposed people who did the goal while the flag was set.
+- `conversion_rate`.
+- `uplift` compared to the control.
+- A 95% interval for the difference.
+- The p-value of a two-sided two-proportion z-test.
+- A `verdict`.
+
+A result is significant when p < 0.05, with at least 30 exposed people for each variant and 10
+conversions. Without a saved experiment, use `GET /projects/{p}/flags/{key}/results?goal=signup`.
 
 | REST | MCP |
 | --- | --- |

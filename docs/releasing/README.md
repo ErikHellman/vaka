@@ -18,13 +18,14 @@ released by [`release.yml`](../../.github/workflows/release.yml) (see
 
 ## Release order
 
-1. Bump every version (see "Versions" below) and add `docs/releases/vX.Y.Z.md`; push to `main`.
-2. Wait for CI to pass, then dispatch **Release** with `tag=vX.Y.Z`. It creates the `vX.Y.Z`
-   tag and the bare `X.Y.Z` alias that Swift Package Manager needs.
-3. Publish each SDK from that tag with the guides above. Order doesn't matter; none of them
-   depend on each other.
-4. Update the install guides if a package was published for the first time (they currently say
-   where a package is not on a registry yet).
+1. On a branch, change all versions (see "Versions" below) and add `docs/releases/vX.Y.Z.md`.
+   Open a pull request. `main` is protected, so merge the pull request when CI passes.
+2. Dispatch **Release** on `main` with `tag=vX.Y.Z`. It creates the `vX.Y.Z` tag and the bare
+   `X.Y.Z` alias that Swift Package Manager needs.
+3. Publish each SDK from that tag with the guides above. The order is not important, because the
+   SDKs do not depend on each other.
+4. If a package was published for the first time, update the install guides. They tell where a
+   package is not on a registry yet.
 
 ## Versions
 

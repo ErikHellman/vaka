@@ -16,13 +16,13 @@ As root on the new server (the setup copies root's SSH keys to the new user):
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/ErikHellman/vaka/main/deploy/hetzner/setup.sh
-VAKA_USER=erik VAKA_DOMAIN=vaka.example.com VAKA_ADMIN_EMAIL=you@example.com bash setup.sh
+VAKA_USER=deploy VAKA_DOMAIN=vaka.example.com VAKA_ADMIN_EMAIL=you@example.com bash setup.sh
 ```
 
 Then, **from a new terminal** (keep the root session open until this works):
 
 ```sh
-ssh erik@<server-ip>
+ssh deploy@<server-ip>
 cd /opt/vaka && nano .env      # check the values; see .env.example for everything else
 ```
 

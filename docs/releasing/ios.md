@@ -16,7 +16,7 @@ workflow creates both `vX.Y.Z` and the bare `X.Y.Z` alias, so there is nothing t
 2. Dispatch **Release** with `tag=vX.Y.Z` (see [README.md](README.md)).
 3. Check: `git ls-remote --tags https://github.com/ErikHellman/vaka | grep -E 'refs/tags/X\.Y\.Z$'`.
 4. Verify on a Mac: in a scratch package, depend on `from: "X.Y.Z"` and run `swift build`
-   (or add the package in Xcode via File → Add Package Dependencies).
+   (or add the package in Xcode through File → Add Package Dependencies).
 
 The Swift Package Index (swiftpackageindex.com) picks up new tags by itself once the package
 has been added there once (Add a Package → the repository URL).
@@ -54,7 +54,7 @@ this way:
    ```
 
    The C target `VakaNative` becomes part of the same pod; check that the Swift sources
-   `import VakaNative` still compile (`pod lib lint` tells you). If they don't, split it into a
+   `import VakaNative` still compile (`pod lib lint` tells you). If they do not, split it into a
    `Vaka/Native` subspec with `module_name = 'VakaNative'`.
 3. Each release, after the tag exists: bump `s.version`, then
    `pod spec lint Vaka.podspec` and `pod trunk push Vaka.podspec`.

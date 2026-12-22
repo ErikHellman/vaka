@@ -40,7 +40,7 @@ instead and reference them with `alias(libs.plugins.vaka)` / `implementation(lib
 `includeBuild("../vaka/sdks/android")` at the top level, and drop the `version "0.9.2"` from the
 plugin line. Gradle substitutes both automatically.
 
-## 2. Initialise in the Application class
+## 2. Initialize in the Application class
 
 If the app has no `Application` subclass, create one and register it with `android:name` on the
 `<application>` element in `AndroidManifest.xml`. Then:
@@ -124,7 +124,7 @@ vaka upload debug-files --release <versionName> app/build/intermediates/merged_n
 
 1. Build and run the app (`./gradlew :app:installDebug` on a device or emulator). On an emulator,
    `localhost` on the host machine is `10.0.2.2`.
-2. Trigger a test error, e.g. temporarily add `Vaka.captureMessage("vaka install test", VakaLevel.ERROR)`
+2. Trigger a test error, for example, temporarily add `Vaka.captureMessage("vaka install test", VakaLevel.ERROR)`
    after `Vaka.init`, open the app, then send it to the background (or wait 10 seconds).
 3. Check with the API: `curl -H "Authorization: Bearer $VAKA_TOKEN" {{ENDPOINT}}/api/v1/projects/{{PROJECT}}/issues`,
    or the MCP tool `list_issues`. Sessions show up in `GET /api/v1/projects/{{PROJECT}}/releases/health`

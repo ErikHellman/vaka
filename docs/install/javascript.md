@@ -20,13 +20,13 @@ Optional attributes: `data-environment="production"`, `data-hash="true"` (hash r
 The global `window.Vaka` exposes the same API as the npm package.
 
 **Option B: npm package** ([`@hellsoft/vaka-browser`](https://www.npmjs.com/package/@hellsoft/vaka-browser), for apps built
-with Vite, webpack, Next.js, etc.).
+with Vite, webpack, Next.js and other tools).
 
 ```sh
 npm install @hellsoft/vaka-browser
 ```
 
-Initialise once, as early as possible in the client entry point (e.g. `main.ts`):
+Initialize once, as early as possible in the client entry point (for example, `main.ts`):
 
 ```ts
 import * as Vaka from '@hellsoft/vaka-browser';

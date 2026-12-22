@@ -35,7 +35,7 @@ https://docs.rs/vaka-sdk.
 
 ## Mistakes
 
-A published version can't be overwritten or deleted. `cargo yank -p vaka-sdk --version 0.3.0`
+A published version cannot be overwritten or deleted. `cargo yank -p vaka-sdk --version 0.3.0`
 stops new projects from resolving it (existing lockfiles keep working); then publish a patch.
 
 ## After a minor version bump

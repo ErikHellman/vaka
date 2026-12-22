@@ -16,7 +16,7 @@ pip install vaka-sdk
 For a backend service that should also send traces and logs, use the `otel` extra:
 `vaka-sdk[otel]`.
 
-## 2. Initialise once, as early as possible
+## 2. Initialize once, as early as possible
 
 Put this where the process starts: the top of `main`, Django's `settings.py`, or the module that
 creates the Flask or FastAPI app.

@@ -86,7 +86,7 @@ Options: `rageClicks`, `deadClicks`, `outboundLinks`, `downloads`, `formSubmits`
 drops the text of it and its children, `data-vaka-no-capture` sends nothing for clicks inside it,
 and `data-vaka-name="checkout-pay"` gives an element a stable selector (`[data-vaka-name="checkout-pay"]`).
 
-The events have type `autocapture`, so they don't count as custom events. Ask Vaka about them with
+The events have type `autocapture`, so they do not count as custom events. Ask Vaka about them with
 the `frustration_signals` tool (rage and dead clicks by page and selector, with errors that
 followed), or break them down like any event: `analytics_breakdown` with
 `filters: {"event": "$outbound"}` and `dimension: "prop:host"`.
@@ -137,7 +137,7 @@ Keep tag values low-cardinality (no user ids or raw URLs).
 
 ## User feedback
 
-The widget is a separate module (about 5 KB gzipped), so apps that don't use it don't load it:
+The widget is a separate module (about 5 KB gzipped), so apps that do not use it do not load it:
 
 ```ts
 import { installFeedback, showFeedback } from '@hellsoft/vaka-browser/feedback';
@@ -154,7 +154,7 @@ showFeedback({ eventId, crash: true }); // ask about a specific error
 | `crashPrompt` | `false` | Ask "what happened?" after an uncaught error, at most once a minute; the answer is linked to that crash |
 | `screenshot` | `true` | Offer a screenshot of the page (the user can remove it) |
 | `askEmail` | `true` | Show the optional email field |
-| `email` | | Prefill the email, e.g. for signed-in users |
+| `email` | | Prefill the email, for example, for signed-in users |
 | `accent` | `#2563eb` | Button and highlight color |
 | `zIndex` | | Stacking order of the widget |
 | `strings` | English | Override any text: `button`, `title`, `crashTitle`, `crashIntro`, `placeholder`, `emailLabel`, `screenshotLabel`, `submit`, `cancel`, `sending`, `thanks`, `error` |

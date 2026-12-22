@@ -1,42 +1,45 @@
 # Web analytics: sessions and channels
 
-Vaka reports sessions, engagement, bounce rate and traffic channels with GA4's definitions.
-Everything is computed when you query, from the analytics events Vaka already stores, so it
-works on historical data. Time on page needs browser SDK 0.7.0 or later, which sends
-`$engagement` events.
+Vaka reports sessions, engagement, bounce rate and traffic channels with the GA4 definitions.
+Vaka calculates all values when you query, from the analytics events that it already stores.
+Thus the values also work for historical data. Time on page needs browser SDK 0.7.0 or later,
+which sends `$engagement` events.
 
 ## Sessions
 
-A session is the SDK's `session_id`: one browser tab, ended after 30 minutes without activity.
-Events sent without a session id (older SDKs, plain HTTP) are grouped per visitor and day.
-Only sessions with at least one pageview or screen view count.
+A session is the `session_id` of the SDK: one browser tab, which ends after 30 minutes without
+activity.
+
+- Vaka groups events without a session id (older SDKs, plain HTTP) for each visitor and day.
+- Only sessions with at least one pageview or screen view count.
 
 | Metric | Definition |
 | --- | --- |
-| `sessions` | Sessions with an event in the window that matches the filters |
-| `engagement_rate` | Engaged sessions / sessions. A session is engaged with 10 s or more of engagement, 2 or more pages, or a completed [goal](api.md#product-analytics) |
+| `sessions` | Sessions with an event in the window that matches the filters. |
+| `engagement_rate` | Engaged sessions / sessions. A session is engaged with 10 s or more of engagement, 2 or more pages, or a completed [goal](api.md#product-analytics). |
 | `bounce_rate` | 1 - `engagement_rate` |
-| `avg_session_duration_s` | Average time from a session's first to its last event (the last `$engagement` closes it) |
-| `pages_per_session` | Pageviews and screen views / sessions |
-| `avg_engagement_time_s` | Engaged time / visitors |
-| `avg_time_on_page_s` | Engaged time on a page / its pageviews (on `path` breakdowns) |
+| `avg_session_duration_s` | The average time from the first to the last event of a session. The last `$engagement` event closes the session. |
+| `pages_per_session` | Pageviews and screen views / sessions. |
+| `avg_engagement_time_s` | Engaged time / visitors. |
+| `avg_time_on_page_s` | Engaged time on a page / its pageviews (on `path` breakdowns). |
 
-`analytics_summary` returns these for the window and the previous period, `analytics_timeseries`
-per bucket (by session start), and `analytics_breakdown` per value of a session dimension.
+- `analytics_summary` returns these metrics for the window and the previous period.
+- `analytics_timeseries` returns them for each bucket (by session start).
+- `analytics_breakdown` returns them for each value of a session dimension.
 
 ## Session dimensions
 
 `channel`, `referrer` (`source`), `referrer_url`, `utm_source`, `utm_medium`, `utm_campaign`,
-`utm_term`, `utm_content`, `entry_page` and `exit_page` belong to the session. A session is
-attributed to the channel, referrer and UTM tags of its first page, so the pages a visitor views
+`utm_term`, `utm_content`, `entry_page` and `exit_page` belong to the session. Vaka gives a
+session the channel, referrer and UTM tags of its first page. Thus the pages that a visitor sees
 after arriving from Google count for Organic Search, not Direct.
 
-- A breakdown by a session dimension ranks values by visitors and adds the session metrics.
-- A filter on a session dimension keeps every event of matching sessions:
+- A breakdown by a session dimension sorts the values by visitors and adds the session metrics.
+- A filter on a session dimension keeps all events of the matching sessions.
   `filter=channel:Organic Search` counts all pageviews of visits that came from search.
-- A filter on any other dimension (`path:/pricing`) keeps the sessions with a matching event, and
-  session metrics are computed over the whole session.
-- Funnel steps and revenue breakdowns use each event's own `channel`.
+- A filter on a different dimension (`path:/pricing`) keeps the sessions that have a matching
+  event. Vaka calculates the session metrics over the full session.
+- Funnel steps and revenue breakdowns use the `channel` of each event.
 
 ```sh
 curl -H "Authorization: Bearer $VAKA_TOKEN" \
@@ -45,35 +48,36 @@ curl -H "Authorization: Bearer $VAKA_TOKEN" \
 
 ## Channels
 
-Rules are checked from the top; the first match wins. Hosts match their subdomains too.
+Vaka checks the rules from the top. The first rule that matches wins. A host also matches its
+subdomains.
 
 | Channel | Rule |
 | --- | --- |
-| Direct | No referrer, no UTM tags and no ad click id |
-| Paid Search | A search engine source with a paid medium (`cpc`, `ppc`, anything with `cp`, `paid*`, `retargeting`), or a `gclid`, `gbraid`, `wbraid`, `msclkid` or `dclid` in the URL |
-| Paid Social | A social source with a paid medium |
-| Display | `utm_medium` is `display`, `banner`, `expandable`, `interstitial` or `cpm` |
-| Paid Other | Any other paid medium |
-| Affiliates | `utm_medium` is `affiliate` |
-| Email | `utm_source` or `utm_medium` contains `email`, `e-mail` or `newsletter`, or a webmail referrer (Gmail, Outlook, Yahoo Mail, Proton Mail, Fastmail, HEY...) |
-| AI Assistants | ChatGPT, Perplexity, Claude, Gemini, Copilot, Mistral, DeepSeek, Grok and similar, by referrer or `utm_source` (ChatGPT adds `utm_source=chatgpt.com`) |
-| Organic Search | A search engine referrer (Google, Bing, DuckDuckGo, Yahoo, Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant...) or source, or `utm_medium=organic` |
-| Organic Social | A social referrer or source (Facebook, Instagram, X/t.co, LinkedIn, Reddit, YouTube, Bluesky, Mastodon, Threads, Hacker News...) or a social medium |
-| Referral | Any other referrer, or `utm_medium` `referral`, `app` or `link` |
-| Unassigned | UTM tags that match no rule |
+| Direct | No referrer, no UTM tags and no ad click id. |
+| Paid Search | A search engine source with a paid medium (`cpc`, `ppc`, anything with `cp`, `paid*`, `retargeting`), or a `gclid`, `gbraid`, `wbraid`, `msclkid` or `dclid` in the URL. |
+| Paid Social | A social source with a paid medium. |
+| Display | `utm_medium` is `display`, `banner`, `expandable`, `interstitial` or `cpm`. |
+| Paid Other | A different paid medium. |
+| Affiliates | `utm_medium` is `affiliate`. |
+| Email | `utm_source` or `utm_medium` contains `email`, `e-mail` or `newsletter`, or a webmail referrer (Gmail, Outlook, Yahoo Mail, Proton Mail, Fastmail, HEY...). |
+| AI Assistants | ChatGPT, Perplexity, Claude, Gemini, Copilot, Mistral, DeepSeek, Grok and similar, by referrer or `utm_source` (ChatGPT adds `utm_source=chatgpt.com`). |
+| Organic Search | A search engine referrer (Google, Bing, DuckDuckGo, Yahoo, Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant...) or source, or `utm_medium=organic`. |
+| Organic Social | A social referrer or source (Facebook, Instagram, X/t.co, LinkedIn, Reddit, YouTube, Bluesky, Mastodon, Threads, Hacker News...) or a social medium. |
+| Referral | A different referrer, or `utm_medium` `referral`, `app` or `link`. |
+| Unassigned | UTM tags that match no rule. |
 
-AI Assistants is not a GA4 channel (GA4 counts that traffic as Referral). The lists live in
+AI Assistants is not a GA4 channel. GA4 counts that traffic as Referral. The lists are in
 `crates/vaka-server/src/channels.rs`.
 
 ## Engagement events
 
-The browser SDK measures the time each page is visible and focused, and sends it as a
-`$engagement` event (`props.engaged_ms`) when the page is hidden or the app navigates. One report
-is capped at 30 minutes. Turn it off with `engagement: false` (script tag:
+The browser SDK measures the time that each page is visible and has focus. It sends this time as
+a `$engagement` event (`props.engaged_ms`) when the page is hidden or the app navigates. One
+report is at most 30 minutes. To turn it off, set `engagement: false` (script tag:
 `data-engagement="false"`). Other SDKs and the HTTP API can send the same event:
 
 ```json
 {"type": "event", "name": "$engagement", "url": "https://example.com/pricing", "session_id": "...", "props": {"engaged_ms": 12000}}
 ```
 
-Engagement events are stored with type `engagement` and are not counted as events.
+Vaka stores engagement events with the type `engagement` and does not count them as events.

@@ -21,7 +21,7 @@ go get github.com/ErikHellman/vaka/sdks/go@latest
 | `Release` | `$VAKA_RELEASE`, then the module version or VCS revision from the build info | App version (`service.version`) |
 | `Environment` | `$VAKA_ENVIRONMENT` or `production` | `deployment.environment.name` |
 | `ServiceName` | `$OTEL_SERVICE_NAME`, then the executable name | `service.name` |
-| `DisableTracing` / `DisableLogs` | `false` | Don't install the global OpenTelemetry TracerProvider / LoggerProvider (use your own) |
+| `DisableTracing` / `DisableLogs` | `false` | Do not install the global OpenTelemetry TracerProvider / LoggerProvider (use your own) |
 | `TracesSampler` | parent-based, always on | OpenTelemetry sampler |
 | `DisableSessions` | `false` | One session per process for crash-free rates |
 | `InAppInclude` | main module path | Package path prefixes that count as your code |

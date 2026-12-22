@@ -13,7 +13,7 @@ vaka-sdk = { version = "0.6", features = ["tracing"] }
 
 Drop `features = ["tracing"]` if the app does not use the `tracing` crate.
 
-## 2. Initialise at the top of `main`
+## 2. Initialize at the top of `main`
 
 ```rust
 fn main() {
