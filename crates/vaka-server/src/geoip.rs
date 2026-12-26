@@ -60,10 +60,10 @@ impl GeoIp {
                         None
                     }
                 })
-                .max_by_key(|(_, r)| r.metadata.build_epoch),
+                .max_by_key(|(_, r)| r.metadata().build_epoch),
         };
         match &db {
-            Some((p, r)) => tracing::info!("GeoIP: country lookup from {} ({}, built {})", p.display(), r.metadata.database_type, built(r)),
+            Some((p, r)) => tracing::info!("GeoIP: country lookup from {} ({}, built {})", p.display(), r.metadata().database_type, built(r)),
             None => tracing::warn!(
                 "GeoIP: no country database found, so events get no country. Set VAKA_GEOIP_DB or keep VAKA_GEOIP_UPDATE on to download one"
             ),
@@ -78,7 +78,7 @@ impl GeoIp {
             .read()
             .unwrap()
             .as_ref()
-            .map_or(0, |r| r.metadata.build_epoch)
+            .map_or(0, |r| r.metadata().build_epoch)
     }
 
     fn replace(&self, db: Reader<Vec<u8>>) {
@@ -101,7 +101,7 @@ fn open(path: &Path) -> Result<Reader<Vec<u8>>, String> {
 }
 
 fn built(r: &Reader<Vec<u8>>) -> String {
-    time::OffsetDateTime::from_unix_timestamp(r.metadata.build_epoch as i64)
+    time::OffsetDateTime::from_unix_timestamp(r.metadata().build_epoch as i64)
         .map(|t| t.date().to_string())
         .unwrap_or_else(|_| "unknown".into())
 }
@@ -202,7 +202,7 @@ async fn download_newer(
             .map_err(|e| e.to_string())??;
         let epoch = Reader::from_source(raw.as_slice())
             .map_err(|e| e.to_string())?
-            .metadata
+            .metadata()
             .build_epoch;
         if epoch <= current_epoch {
             tracing::debug!("GeoIP: {url} is not newer than the loaded database");
@@ -357,7 +357,7 @@ mod tests {
             .await
             .unwrap()
             .expect("newer database");
-        let epoch = db.metadata.build_epoch;
+        let epoch = db.metadata().build_epoch;
         assert!(open(&path).is_ok(), "saved to the data dir");
         assert!(
             download_newer(&http, &template, epoch, &path, now)
