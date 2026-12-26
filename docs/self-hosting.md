@@ -27,7 +27,7 @@ Use `COMPOSE_PROFILES` in `.env` to add optional services:
 | --- | --- |
 | `COMPOSE_PROFILES=caddy` | Adds [Caddy](https://caddyserver.com) on ports 80 and 443. Caddy gets a Let's Encrypt certificate for `VAKA_DOMAIN` automatically and writes an access log. |
 | `COMPOSE_PROFILES=postgres` | Adds Postgres for the metadata. Also set `POSTGRES_PASSWORD` and `VAKA_DB_URL=postgres://vaka:<POSTGRES_PASSWORD>@postgres:5432/vaka`. There is no default password. |
-| `VAKA_VERSION=0.9.2` | Pins the server image (default `latest`). `VAKA_IMAGE` changes the image. |
+| `VAKA_VERSION=0.9.3` | Pins the server image (default `latest`). `VAKA_IMAGE` changes the image. |
 | `VAKA_PORT=127.0.0.1:8080` | The host port for plain HTTP. Bind it to localhost when a proxy is in front of Vaka. |
 | `CLICKHOUSE_VERSION` | The ClickHouse image tag. |
 
@@ -44,7 +44,7 @@ CLICKHOUSE_PASSWORD=...            # openssl rand -hex 24
 COMPOSE_PROFILES=caddy,postgres
 VAKA_DOMAIN=vaka.example.com
 VAKA_PORT=127.0.0.1:8080
-VAKA_VERSION=0.9.2
+VAKA_VERSION=0.9.3
 POSTGRES_PASSWORD=...
 VAKA_DB_URL=postgres://vaka:...@postgres:5432/vaka
 VAKA_SECRET_KEY=...                # openssl rand -hex 32
