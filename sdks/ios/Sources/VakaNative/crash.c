@@ -196,25 +196,23 @@ static void write_frames(writer_t *w, const uintptr_t *frames, int count) {
 static int walk_stack(uintptr_t pc, uintptr_t fp, uintptr_t lr, uintptr_t *frames, int cap) {
     int n = 0;
     if (pc && n < cap) frames[n++] = strip_pac(pc);
-    uintptr_t first_ret = 0;
+    // On arm64 a crash in a leaf function has not pushed a frame record yet, so the caller is
+    // only in LR. Add it unless the frame walk already starts with it.
+    lr = strip_pac(lr);
+    int first = 1;
     uintptr_t cur = fp;
-    uintptr_t walked[MAX_FRAMES];
-    int nw = 0;
-    while (cur && (cur & (sizeof(uintptr_t) - 1)) == 0 && nw < cap) {
+    while (cur && (cur & (sizeof(uintptr_t) - 1)) == 0 && n < cap) {
         uintptr_t rec[2];
         if (safe_read(cur, rec, sizeof rec) != 0) break;
         uintptr_t ret = strip_pac(rec[1]);
         if (ret == 0) break;
-        walked[nw++] = ret;
+        if (first && lr && lr != ret) frames[n++] = lr;
+        first = 0;
+        if (n < cap) frames[n++] = ret;
         if (rec[0] <= cur) break;
         cur = rec[0];
     }
-    if (nw) first_ret = walked[0];
-    // On arm64 a crash in a leaf function has not pushed a frame record yet, so the caller is
-    // only in LR. Add it unless the frame walk already starts with it.
-    lr = strip_pac(lr);
-    if (lr && lr != first_ret && n < cap) frames[n++] = lr;
-    for (int i = 0; i < nw && n < cap; i++) frames[n++] = walked[i];
+    if (first && lr && n < cap) frames[n++] = lr;
     return n;
 }
 
@@ -386,14 +384,14 @@ static volatile int g_sampler_installed = 0;
 static struct sigaction g_previous_sample;
 // 0 idle, 1 requested, 2 handler writing, 3 done.
 static volatile int g_sample_state = 0;
-static uintptr_t g_sample[MAX_FRAMES];
+static uintptr_t g_sample[VAKA_SAMPLE_MAX_FRAMES];
 static volatile int g_sample_count = 0;
 
 static void sample_handler(int sig, siginfo_t *info, void *context) {
     if (pthread_equal(pthread_self(), g_main_thread) && __sync_bool_compare_and_swap(&g_sample_state, 1, 2)) {
         uintptr_t pc = 0, fp = 0, lr = 0;
         context_regs(context, &pc, &fp, &lr);
-        g_sample_count = walk_stack(pc, fp, lr, g_sample, MAX_FRAMES);
+        g_sample_count = walk_stack(pc, fp, lr, g_sample, VAKA_SAMPLE_MAX_FRAMES);
         __sync_synchronize();
         g_sample_state = 3;
         return;

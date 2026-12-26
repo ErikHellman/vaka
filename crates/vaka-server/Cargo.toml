@@ -15,7 +15,7 @@ flate2 = "1.1.11"
 futures = "0.3.34"
 hex = "0.4.3"
 maud = { version = "0.27.0", features = ["axum"] }
-maxminddb = "0.27"
+maxminddb = "0.31"
 once_cell = "1.21.4"
 proguard = "5.10.5"
 self_cell = "1"

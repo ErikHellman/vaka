@@ -40,6 +40,10 @@ void vaka_crash_uninstall(void);
 /// Later signals in this process (e.g. the SIGABRT that follows) do not overwrite it.
 int vaka_crash_write_exception(const char *type, const char *reason, const uintptr_t *addrs, int count);
 
+/// The most frames `vaka_sample_main_thread` returns. More than a crash report keeps: SwiftUI
+/// stacks can have hundreds of system frames before the first one of the app.
+#define VAKA_SAMPLE_MAX_FRAMES 512
+
 /// Install the main-thread sampler. Must be called on the main thread. Returns 0 on success.
 int vaka_sampler_install_main_thread(void);
 /// From another thread: interrupt the main thread (SIGURG) and copy its stack, interrupted
