@@ -171,6 +171,8 @@ final class HangTests: XCTestCase {
         blockMainThreadForHangTest(1.5)
         let scope = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("scope.json"))) as? [String: Any]
         XCTAssertNotNil(scope?["hang_since"], "hang marker set while still hung")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: client.hangPath.path), "report on disk while still hung")
+        XCTAssertTrue(pendingItems(dir).filter { $0["type"] as? String == "error" }.isEmpty, "not sent before its duration is known")
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
 
         let errors = pendingItems(dir).filter { $0["type"] as? String == "error" }
@@ -189,11 +191,110 @@ final class HangTests: XCTestCase {
                           || ($0["function"] as? String)?.contains("testReportsMainThreadHang") == true },
                       "\(frames.prefix(8).map { $0["function"] ?? $0["instruction_addr"]! })")
         XCTAssertNotNil(item["session_id"])
+        let hang = try XCTUnwrap((item["contexts"] as? [String: Any])?["hang"] as? [String: Any])
+        XCTAssertEqual(hang["recovered"] as? Bool, true)
+        XCTAssertEqual(hang["threshold_ms"] as? Int, 500)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(hang["duration_ms"] as? Int), 1000)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(hang["since_start_ms"] as? Int), 1000)
+        XCTAssertEqual(hang["idle_timeouts"] as? Int, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: client.hangPath.path))
 
         client.flush()
         Thread.sleep(forTimeInterval: 0.2)
         let after = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("scope.json"))) as? [String: Any]
         XCTAssertNil(after?["hang_since"], "hang marker cleared after recovery")
+    }
+
+    /// Runs `body` on the main queue with a client that watches for hangs; the hang reports it left.
+    func hangs(during body: @escaping () -> Void) -> [[String: Any]] {
+        let dir = tmpDir()
+        let client = Client(options: options(dir, threshold: 0.3))
+        client.start()
+        defer { client.stopHangDetection() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        DispatchQueue.main.async(execute: body)
+        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        return pendingItems(dir).filter { $0["type"] as? String == "error" }
+    }
+
+    /// What a modal panel opened from a main-queue block does: the main queue waits, the user doesn't.
+    func testNestedRunLoopInMainQueueBlockIsNoHang() {
+        XCTAssertEqual(hangs { RunLoop.main.run(until: Date().addingTimeInterval(1.2)) }.count, 0)
+
+        // The run loop itself answers: this does not depend on the main thread being idle.
+        let lock = NSLock()
+        var count = 0
+        let w = HangWatchdog(threshold: 0.3, isPaused: { false }, isIdle: { false },
+                             onHang: { _ in lock.withLock { count += 1 } }, onRecover: { _ in })
+        w.start()
+        defer { w.stop() }
+        DispatchQueue.main.async { RunLoop.main.run(until: Date().addingTimeInterval(1.2)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertEqual(lock.withLock { count }, 0)
+    }
+
+    /// A run loop in a mode of the app's own serves no user: the app hangs, although the thread waits.
+    func testPrivateRunLoopModeIsAHang() {
+        let reports = hangs {
+            let mode = RunLoop.Mode("vaka.test.private")
+            let timer = Timer(timeInterval: 60, repeats: false) { _ in }
+            RunLoop.main.add(timer, forMode: mode)
+            let end = Date().addingTimeInterval(1.2)
+            while Date() < end { _ = RunLoop.main.run(mode: mode, before: end) }
+            timer.invalidate()
+        }
+        XCTAssertEqual(reports.count, 1)
+    }
+
+    func testIdleMainThreadIsNoHang() {
+        let lock = NSLock()
+        var samples: [HangWatchdog.Sample] = [], idle = true
+        let w = HangWatchdog(threshold: 0.3, isPaused: { false }, isIdle: { lock.withLock { idle } },
+                             onHang: { s in lock.withLock { samples.append(s) } }, onRecover: { _ in })
+        w.start()
+        defer { w.stop() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        blockMainThreadForHangTest(1)
+        XCTAssertEqual(lock.withLock { samples.count }, 0)
+        // The next real hang says how often that happened.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        lock.withLock { idle = false }
+        blockMainThreadForHangTest(1)
+        XCTAssertEqual(lock.withLock { samples.count }, 1)
+        XCTAssertGreaterThanOrEqual(lock.withLock { samples.first?.idleTimeouts ?? 0 }, 2)
+    }
+
+    func testDeepStackKeepsMoreThanACrashReport() {
+        XCTAssertEqual(vaka_sampler_install_main_thread(), 0)
+        @inline(never) func dive(_ depth: Int, _ body: () -> Void) -> Int {
+            if depth == 0 { body(); return 0 }
+            return dive(depth - 1, body) + 1
+        }
+        let lock = NSLock()
+        var count = 0
+        let done = DispatchSemaphore(value: 0)
+        XCTAssertEqual(dive(300) {
+            DispatchQueue.global().async {
+                let n = HangWatchdog.sampleMainThread().count
+                lock.withLock { count = n }
+                done.signal()
+            }
+            // Busy, not blocked: a frame of glibc without a frame pointer would end the walk on Linux.
+            while done.wait(timeout: .now()) == .timedOut {}
+        }, 300)
+        XCTAssertGreaterThan(lock.withLock { count }, 250)
+    }
+
+    func testKilledWhileHungSendsTheReportOnTheNextLaunch() throws {
+        let dir = tmpDir()
+        var opts = options(dir)
+        opts.appHangDetection = false
+        let client = Client(options: opts)
+        let report: [String: Any] = ["type": "error", "event_id": "e-1", "contexts": ["hang": ["recovered": false]]]
+        try JSONSerialization.data(withJSONObject: report).write(to: client.hangPath)
+        client.start()
+        XCTAssertEqual(pendingItems(dir).filter { $0["event_id"] as? String == "e-1" }.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: client.hangPath.path))
     }
 
     func testKilledWhileHungEndsSessionAbnormal() throws {

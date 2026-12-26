@@ -147,6 +147,8 @@ Report a blocked main thread as a usual error item:
 - `tags.mechanism`: `"anr"` (Android, main thread blocked; default threshold 5 s) or `"hang"` (iOS, default 2 s).
 - `exceptions[0].type`: `"ANR"` or `"AppHang"`; `value` like `"Application not responding for 5000 ms"`.
 - `stacktrace`: the stack of the main thread at detection, crash location first.
+- `contexts.hang` (optional): what the SDK knows about the hang, such as `duration_ms`, `recovered` and `app_active`.
+  See [the Apple SDK](sdk-ios.md#behaviour).
 - `fatal: false`, `handled: false`. If the system stops the app while it is blocked, end that session with the status `abnormal`.
 
 Release health reports ANR and hang rates for each release from these events.

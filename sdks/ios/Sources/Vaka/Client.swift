@@ -25,6 +25,12 @@ final class Client {
     private var hangSince: Date?
     /// Event id of the hang report for the current hang.
     private var hangEventId: String?
+    /// The report of the current hang, sent when the hang ends and its duration is known. It is in
+    /// `hang.json` meanwhile, for the next launch in case the app is killed.
+    private var hangItem: [String: Any]?
+    private let startedAt = DispatchTime.now()
+    /// Whether the app is the active one; nil until the system has said so (a launch), and where it never does.
+    private var isActive: Bool?
     private var lastEvent: String?
     private var lastScreen: String?
     // Crash/hang reports for feedback prompts. Handlers run on the main queue.
@@ -52,6 +58,7 @@ final class Client {
 
     var crashPath: URL { dir.appendingPathComponent("crash.txt") }
     var scopePath: URL { dir.appendingPathComponent("scope.json") }
+    var hangPath: URL { dir.appendingPathComponent("hang.json") }
 
     init(options: Options) {
         self.options = options
@@ -96,6 +103,7 @@ final class Client {
         q.sync {
             if let prev = previous { userId = prev["user_id"] as? String }
             reportPreviousRun(crashText: crashText, previous: previous)
+            reportPreviousHang()
             writeScope()
         }
 
@@ -168,40 +176,51 @@ final class Client {
         if !items.isEmpty { transport.persist(items) }
     }
 
+    /// The last run ended (killed, or crashed) while it hung: its report was not sent yet.
+    private func reportPreviousHang() {
+        guard let data = try? Data(contentsOf: hangPath) else { return }
+        try? FileManager.default.removeItem(at: hangPath)
+        guard let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any], item["type"] as? String == "error" else { return }
+        transport.persist([item])
+    }
+
     // MARK: app hangs
 
     private func startHangDetection() {
+        observeActive()
         let threshold = options.appHangThreshold
         let w = HangWatchdog(
             threshold: threshold,
             isPaused: { [weak self] in self?.q.sync { self?.session?.backgroundSince != nil } ?? true },
-            onHang: { [weak self] addrs in self?.q.sync { self?.reportHang(addrs: addrs, threshold: threshold) } },
+            onHang: { [weak self] sample in self?.q.sync { self?.reportHang(sample, threshold: threshold) } },
             onRecover: { [weak self] duration in
-                self?.q.async {
-                    guard let self else { return }
-                    if let eid = self.hangEventId, let since = self.hangSince {
-                        self.deliverCrash(Vaka.CrashReport(kind: .hang, eventId: eid, date: since, previousRun: false))
-                    }
-                    self.hangSince = nil
-                    self.hangEventId = nil
-                    self.log("main thread responsive again after \(Int(duration * 1000)) ms")
-                    self.writeScope()
-                }
+                guard let self else { return }
+                self.q.async { self.hangEnded(after: duration) }
             })
         watchdog = w
         w.start()
     }
 
     /// Runs on `q`, called from the watchdog thread while the main thread is still blocked.
-    private func reportHang(addrs: [UInt64], threshold: TimeInterval) {
+    private func reportHang(_ sample: HangWatchdog.Sample, threshold: TimeInterval) {
         let now = Date()
         hangSince = now
         var item = errorItem(level: .error, handled: false, fatal: false, timestamp: now)
-        let (frames, images) = Native.frames(addrs, images: Native.loadedImages())
+        let (frames, images) = Native.frames(sample.addrs, images: Native.loadedImages())
         let ms = Int((threshold * 1000).rounded())
         item["exceptions"] = [["type": "AppHang", "value": "Application not responding for \(ms) ms", "stacktrace": frames]]
         item["debug_images"] = images
         item["tags"] = (item["tags"] as? [String: String] ?? [:]).merging(["mechanism": "hang"]) { $1 }
+        var hang: [String: Any] = [
+            "threshold_ms": ms,
+            "recovered": false,
+            "since_start_ms": Int((DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000),
+            "idle_timeouts": sample.idleTimeouts,
+        ]
+        if let isActive { hang["app_active"] = isActive }
+        var c = contexts
+        c["hang"] = hang
+        item["contexts"] = c
         hangEventId = item["event_id"] as? String
         lastEvent = hangEventId
         if var s = session {
@@ -211,14 +230,52 @@ final class Client {
         writeScope()
         log("app hang: main thread blocked for \(ms) ms")
         // Straight to disk: the app may be killed before it recovers.
-        transport.persist([item])
-        transport.sendPending()
+        hangItem = item
+        if let data = try? JSONSerialization.data(withJSONObject: item) { try? data.write(to: hangPath, options: .atomic) }
+    }
+
+    /// Runs on `q`: the main thread answers again, `duration` seconds after the ping it did not answer.
+    private func hangEnded(after duration: TimeInterval) {
+        guard hangSince != nil else { return }
+        let ms = Int(duration * 1000)
+        if var item = hangItem {
+            var c = item["contexts"] as? [String: Any] ?? [:]
+            c["hang"] = (c["hang"] as? [String: Any] ?? [:]).merging(["recovered": true, "duration_ms": ms]) { $1 }
+            item["contexts"] = c
+            transport.persist([item])
+            try? FileManager.default.removeItem(at: hangPath)
+            transport.sendPending()
+        }
+        if let eid = hangEventId, let since = hangSince {
+            deliverCrash(Vaka.CrashReport(kind: .hang, eventId: eid, date: since, previousRun: false))
+        }
+        hangItem = nil
+        hangSince = nil
+        hangEventId = nil
+        log("main thread responsive again after \(ms) ms")
+        writeScope()
     }
 
     /// Stop hang detection (tests).
     func stopHangDetection() {
         watchdog?.stop()
         watchdog = nil
+    }
+
+    /// Whether the app is active when a hang starts: a hang that nobody sees matters less.
+    private func observeActive() {
+        #if canImport(UIKit) && !os(watchOS)
+        let names = (UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification)
+        #elseif canImport(AppKit)
+        let names = (NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification)
+        #endif
+        #if (canImport(UIKit) && !os(watchOS)) || canImport(AppKit)
+        for (name, active) in [(names.0, true), (names.1, false)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.q.async { self?.isActive = active }
+            })
+        }
+        #endif
     }
 
     private func observeLifecycle() {
@@ -272,6 +329,8 @@ final class Client {
     }
 
     private func terminate() {
+        // The main thread got here, so a hang is over, even if the watchdog has not said so yet.
+        if let since = hangSince { hangEnded(after: options.appHangThreshold + Date().timeIntervalSince(since)) }
         drainMetricsLocked(send: false)
         if let s = session { endSession(at: s.backgroundSince ?? Date()) }
         writeScope()
