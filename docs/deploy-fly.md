@@ -27,7 +27,7 @@ shared-cpu-2x machine and two small volumes.
 | `VAKA_FLY_REGION` | `arn` | The region for both apps and volumes (`fly platform regions`). |
 | `VAKA_PUBLIC_URL` | `https://<VAKA_FLY_APP>.fly.dev` | The public URL for links, alerts and install guides. |
 | `VAKA_FLY_ORG` | your personal organization | The organization for the apps. |
-| `VAKA_FLY_IMAGE` | build from source | Deploy a published image, for example `ghcr.io/erikhellman/vaka:0.9.2`. |
+| `VAKA_FLY_IMAGE` | build from source | Deploy a published image, for example `ghcr.io/erikhellman/vaka:0.9.3`. |
 | `VAKA_FLY_VM_SIZE`, `VAKA_FLY_VM_MEMORY` | `shared-cpu-1x`, `512mb` | The server machine. |
 | `VAKA_FLY_VOLUME_GB` | `3` | The server volume (SQLite and debug files). |
 | `VAKA_FLY_CLICKHOUSE_VM_SIZE`, `VAKA_FLY_CLICKHOUSE_VM_MEMORY` | `shared-cpu-2x`, `2gb` | The ClickHouse machine. |
